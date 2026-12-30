@@ -1,0 +1,46 @@
+# PROGRESS - ECOUNT ERP Clone
+
+Cập nhật lần cuối: 2026-12-30
+
+## Trạng thái tổng thể
+- [x] **Nâng cấp UI/UX ERP:** chuẩn hóa workspace, app shell/sidebar/tabbar, tìm nhanh màn hình Ctrl+K có lọc RBAC, bảng dữ liệu sticky cột thao tác và badge semantic; cải thiện cuộn ngang, statusbar và footer tổng kết cho các form chứng từ. Không thay đổi logic nghiệp vụ, schema/RPC/RBAC hoặc migration.
+- [x] Khởi tạo `AGENTS.md` và `PROGRESS.md`
+- [x] Tài liệu kiến trúc & quy chuẩn cơ sở dữ liệu (`docs/ARCHITECTURE.md`)
+- [x] Cấu hình Next.js (App Router) + TypeScript (strict) + Tailwind CSS
+- [x] Tạo project Supabase `ecount-erp` (`hbpwoxihwiczfwnaxtuv`, region `ap-southeast-1`) & chạy migrations `0001` → `0007` + `seed.sql`; migrations cục bộ `0008`–`0011` đang chờ áp dụng
+- [x] Tạo `.env.local` (publishable key) và generate TypeScript types từ database thực (`src/types/database.types.ts`)
+- [x] Thêm `/login` (Supabase Auth), `middleware.ts` bảo vệ route nội bộ, `AuthContext.tsx`
+- [x] **Bước 1 hoàn tất:** Chuyển toàn bộ phân hệ **1. Hệ thống & Phân quyền** sang Supabase thật:
+  - `1.1 Chi nhánh` (`BranchesAdminView.tsx`): CRUD thật trên `public.branches`
+  - `1.2 Tài khoản & RBAC` (`RbacAdminView.tsx` + `/api/admin/users`): tạo nhân viên, tạo/sửa/xóa vai trò, quản lý các quyền thuộc phân hệ trong phạm vi, gán vai trò/chi nhánh, khóa/mở khóa tài khoản
+  - `1.3 Audit Log` (`AuditLogLiveView.tsx`): đọc trực tiếp từ `public.audit_logs`
+- [x] Áp dụng kiểm tra quyền thật trên UI (Sidebar, Tab guard, nút Xuất Excel, Thêm/Sửa/Xóa/Lưu nháp/Duyệt) & bật RLS chuẩn trên Supabase (`app_private.has_permission`)
+- [x] Tạo tài khoản Admin mặc định để kiểm thử (`admin@ecount.local`)
+- [x] Hoàn thiện giao diện và luồng CRUD Lệnh sản xuất 3.5; thêm migration `0008_production_orders.sql` với bảng dòng NVL snapshot và RPC giao dịch. Migration cần được áp dụng lên Supabase trước khi sử dụng.
+- [x] Hoàn thiện giao diện và luồng chứng từ thương mại 4.1–4.4 trên Supabase; migration `0009_commercial_documents.sql` thêm RPC giao dịch và siết RLS, cần được áp dụng trước khi sử dụng.
+- [x] Hoàn thiện Phân hệ 5: form bút toán/Thu Chi, nhật ký chung, duyệt/hủy đảo bút toán, công nợ và báo cáo đọc từ Supabase; migration `0010_accounting_transactions.sql` bổ sung RPC lưu cân bằng, siết RLS theo quyền/chi nhánh và sửa view số dư, cần được áp dụng trước khi sử dụng.
+
+- [x] Đưa Nhân sự & Tiền lương ra `OUT OF SCOPE`: gỡ menu, tab, placeholder và mock khỏi UI; không xóa hoặc sửa bảng HR hiện có trên Supabase.
+- [x] Hoàn thiện luồng phê duyệt nội bộ nhiều cấp trên Supabase (phiếu nháp, gửi, duyệt/từ chối, hủy, lịch sử/timeline, lọc và Excel) với RBAC/RLS; migration `0011_internal_approvals.sql` cần được áp dụng trước khi sử dụng.
+
+## Lộ trình chi tiết theo phân hệ
+
+| # | Phân hệ | Trạng thái | Ghi chú |
+|---|---------|------------|---------|
+| 0 | Core Shell & Database Schema | `DONE` | Schema `0001`–`0007` đã chạy trên Supabase `ecount-erp`; migrations cục bộ `0008`–`0011` cần được áp dụng |
+| 1 | Hệ thống & Phân quyền (RBAC, Audit Log, Chi nhánh) | `LIVE` | 100% Supabase thật (Chi nhánh, Tài khoản/RBAC, Audit Log, RLS, `/login`, middleware) |
+| 2 | Danh mục nền (Hàng hóa, Kho, KH/NCC, TK Kế toán, Quỹ/NH) | `NEXT` | Schema & dữ liệu seed đã có trên Supabase; UI có kiểm tra quyền `master.*` |
+| 3 | Kho & Sản xuất (Phiếu kho, BOM, Lệnh SX) | `IN PROGRESS` | 3.4 BOM nối CRUD Supabase thật; 3.5 Production Orders đã có CRUD, explode BOM, RBAC và RPC ghi/đảo `stock_ledger`; cần áp dụng migration `0008` lên Supabase |
+| 4 | Mua hàng & Bán hàng (Báo giá → PO/SO → Giao/Nhận → HĐ → Trả) | `IN PROGRESS` | 4.1–4.4 đã nối CRUD Supabase, kế thừa qua `document_links`, duyệt giao/nhận ghi `stock_ledger` và hủy tạo đảo; cần áp dụng migration `0009` |
+| 5 | Kế toán kép & Công nợ (Thu/Chi, Nợ/Có, TSCĐ, Báo cáo) | `IN PROGRESS` | Form Thu/Chi và bút toán kép lưu nháp qua RPC; nhật ký chung có lọc, duyệt/hủy tạo bút toán đảo; công nợ và số dư đọc từ views. Cần áp dụng migration `0010_accounting_transactions.sql`; quản lý TSCĐ vẫn scaffold |
+| 6 | Nhân sự & Tiền lương | `OUT OF SCOPE` | Đã gỡ menu, tab, RBAC UI và scaffold frontend; các bảng hiện hữu `employees`, `attendances`, `leave_requests`, `payrolls`, `payroll_lines` được giữ nguyên, không drop |
+| 7 | Groupware & Phê duyệt | `PARTIAL` | Luồng phê duyệt nội bộ nối Supabase thật; migration `0011_internal_approvals.sql` cần áp dụng. Bảng tin và lịch vẫn scaffold |
+
+## Nhật ký thay đổi
+- **2026-12-30 (Lần 1):** Khởi tạo dự án `ecount-erp-clone`, `AGENTS.md`, `PROGRESS.md`, migrations `0001`–`0006` + `seed.sql`, UI shell ECOUNT.
+- **2026-12-30 (Lần 2):** Tạo project Supabase `ecount-erp`, chạy migrations `0001`–`0008` + `seed.sql`, thêm `/login`, `middleware.ts`, `AuthContext.tsx`, `/api/admin/users`, `RbacAdminView.tsx`, siết RLS.
+- **2026-12-30 (Lần 3):** Generate `src/types/database.types.ts` từ DB thực, typed Supabase client/server, chuyển `BranchesAdminView` & `AuditLogLiveView` sang Supabase thật, bổ sung chức năng sửa Vai trò, và seed tài khoản Admin mặc định (`admin@ecount.local`).
+- **2026-12-30 (Lần 4):** Hoàn thiện UI danh sách và form lưới BOM 3.4 nối Supabase `boms`, `bom_lines` và danh mục `items`; thêm tìm kiếm/lọc/ẩn-hiện cột/xuất Excel, autocomplete NVL, CRUD và kiểm tra quyền `inventory.*`. Theo schema hiện hữu, ghi chú đầu BOM được lưu trong `boms.name`; BOM khởi tạo/chỉnh sửa ở trạng thái chưa kích hoạt và quyền Duyệt kích hoạt qua `is_active` do bảng không có cột trạng thái riêng.
+- **2026-12-30 (Lần 5):** Hoàn thiện UI 3.5 Lệnh sản xuất với danh sách TanStack Table, lọc thành phẩm/kho/trạng thái, tìm kiếm, ẩn/hiện cột, xuất Excel; form lưới bung BOM theo tỷ lệ và hao hụt, cho sửa lượng NVL. Thêm migration `0008_production_orders.sql`: `production_order_lines` lưu snapshot; RPC lưu/duyệt/hủy thực hiện trong transaction, duyệt ghi xuất `PROD_ISSUE` + nhập `PROD_RECEIPT` vào ledger và hủy tạo bút toán đảo; xóa vật lý chỉ áp dụng DRAFT. Đã chạy `npm run typecheck` và `npm run build` thành công; migration chưa được áp dụng lên dự án Supabase.
+- **2026-12-30 (Lần 6):** Hoàn thiện 4.1 form lưới báo giá/PO/SO; 4.2 danh sách có tìm kiếm, lọc loại/đối tác/trạng thái, ẩn/hiện cột, xuất Excel; 4.3 kế thừa theo chuỗi quotation → PO/SO → giao/nhận → hóa đơn → trả hàng, ghi và đảo kho trong RPC; 4.4 truy vết chuỗi `document_links`. Thêm migration `0009_commercial_documents.sql` cho RPC lưu/convert/duyệt/hủy nguyên tử, phân quyền `trade.*` tại DB và quyền đọc danh mục tham chiếu. `npm run typecheck` và `npm run build` đều thành công; cần áp dụng migration trên Supabase trước khi dùng.
+- **2026-12-30 (Lần 7):** Thay mock Phân hệ 5 bằng form lập/sửa bút toán, Thu/Chi, sổ nhật ký chung có lọc và nút theo RBAC, cùng báo cáo số dư tài khoản/công nợ từ views Supabase. Tạo `0010_accounting_transactions.sql`: `save_journal_entry` xác thực và lưu header+dòng cân bằng trong transaction; duyệt/hủy kiểm tra quyền và chi nhánh, hủy APPROVED thêm journal đảo và liên kết `document_links`; chặn ghi trực tiếp, giới hạn đọc sổ theo chi nhánh, và sửa `v_account_balances` để loại DRAFT. Đã chạy tuần tự `npm run typecheck` và `npm run build`, cả hai thành công. Migration `0010` chưa được áp dụng lên Supabase.

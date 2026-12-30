@@ -1,0 +1,92 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { RefreshCw } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthContext";
+import { ErpDataTable } from "@/components/data-grid/ErpDataTable";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import type { Database } from "@/types/database.types";
+
+type AuditLogDbRow = Database["public"]["Tables"]["audit_logs"]["Row"];
+
+export function AuditLogLiveView() {
+  const { configured, hasPermission } = useAuth();
+  const [rows, setRows] = useState<AuditLogDbRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const canExport = hasPermission("system.export");
+
+  const loadRows = useCallback(async () => {
+    if (!configured) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { data } = await supabase
+        .from("audit_logs")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(200);
+      setRows(data ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, [configured]);
+
+  useEffect(() => {
+    void loadRows();
+  }, [loadRows]);
+
+  const columns: ColumnDef<AuditLogDbRow, unknown>[] = [
+    { accessorKey: "id", header: "ID" },
+    {
+      accessorKey: "created_at",
+      header: "Thời gian",
+      cell: ({ getValue }) => {
+        const val = String(getValue() ?? "");
+        const d = new Date(val);
+        return Number.isNaN(d.getTime()) ? val : d.toLocaleString("vi-VN");
+      },
+    },
+    { accessorKey: "action", header: "Hành động" },
+    { accessorKey: "entity_type", header: "Bảng dữ liệu" },
+    { accessorKey: "entity_code", header: "Mã đối tượng" },
+    {
+      accessorKey: "new_data",
+      header: "Dữ liệu ghi nhận",
+      cell: ({ getValue }) => {
+        const val = getValue();
+        return val ? (
+          <span className="max-w-xs truncate font-mono text-[11px] text-slate-600">
+            {JSON.stringify(val)}
+          </span>
+        ) : (
+          "—"
+        );
+      },
+    },
+  ];
+
+  return (
+    <ErpDataTable
+      title="1.3 Nhật ký hệ thống (Audit Log)"
+      subtitle="Dữ liệu append-only trực tiếp từ bảng public.audit_logs trên Supabase"
+      data={rows}
+      columns={columns}
+      exportFileName="audit-log"
+      canExport={canExport}
+      toolbarExtra={
+        <button
+          type="button"
+          onClick={() => void loadRows()}
+          className="flex h-7 items-center gap-1 rounded border border-slate-300 bg-white px-2 text-xs hover:bg-slate-100"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Tải lại
+        </button>
+      }
+    />
+  );
+}

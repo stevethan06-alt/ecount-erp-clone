@@ -1,0 +1,100 @@
+import type { NavGroup, TabKey } from "@/types/erp";
+
+export const NAV_GROUPS: NavGroup[] = [
+  {
+    id: "system",
+    code: "1",
+    label: "Hệ thống & Phân quyền",
+    items: [
+      { key: "sys-branches", label: "Chi nhánh" },
+      { key: "sys-rbac", label: "Vai trò & Phân quyền (RBAC)" },
+      { key: "sys-audit", label: "Nhật ký hệ thống (Audit Log)" },
+    ],
+  },
+  {
+    id: "master",
+    code: "2",
+    label: "Danh mục nền",
+    items: [
+      { key: "md-items", label: "Hàng hóa / Vật tư" },
+      { key: "md-warehouses", label: "Kho hàng" },
+      { key: "md-partners", label: "Khách hàng / NCC" },
+      { key: "md-coa", label: "Tài khoản kế toán" },
+      { key: "md-banks", label: "Quỹ tiền mặt / Ngân hàng" },
+    ],
+  },
+  {
+    id: "inventory",
+    code: "3",
+    label: "Kho & Sản xuất",
+    items: [
+      { key: "inv-slip-new", label: "Lập phiếu kho (Grid)" },
+      { key: "inv-slips", label: "Danh sách phiếu kho" },
+      { key: "inv-balance", label: "Tồn kho tức thời (Ledger)" },
+      { key: "inv-bom", label: "Định mức NVL (BOM)" },
+      { key: "inv-prod", label: "Lệnh sản xuất" },
+    ],
+  },
+  {
+    id: "trade",
+    code: "4",
+    label: "Mua hàng & Bán hàng",
+    items: [
+      { key: "trade-quote", label: "Lập báo giá / Đơn hàng" },
+      { key: "trade-orders", label: "Báo giá & Đơn hàng (PO/SO)" },
+      { key: "trade-invoices", label: "Giao/Nhận, Hóa đơn & Trả" },
+      { key: "trade-links", label: "Truy vết liên kết chứng từ" },
+    ],
+  },
+  {
+    id: "accounting",
+    code: "5",
+    label: "Kế toán kép & Công nợ",
+    items: [
+      { key: "acc-journal-new", label: "Lập bút toán Nợ/Có" },
+      { key: "acc-journals", label: "Sổ nhật ký chung" },
+      { key: "acc-debts", label: "Công nợ KH/NCC (Động)" },
+      { key: "acc-assets", label: "Tài sản cố định (TSCĐ)" },
+      { key: "acc-reports", label: "Báo cáo nội bộ" },
+    ],
+  },
+  {
+    id: "groupware",
+    code: "7",
+    label: "Groupware & Phê duyệt",
+    items: [
+      { key: "gw-approvals", label: "Luồng phê duyệt nội bộ" },
+      { key: "gw-board", label: "Bảng tin nội bộ" },
+      { key: "gw-calendar", label: "Lịch công ty" },
+    ],
+  },
+];
+
+export const TAB_TITLES: Record<TabKey, string> = {
+  dashboard: "Tổng quan ERP",
+  "sys-branches": "Chi nhánh",
+  "sys-rbac": "Phân quyền RBAC",
+  "sys-audit": "Audit Log",
+  "md-items": "Danh mục hàng hóa",
+  "md-warehouses": "Danh mục kho",
+  "md-partners": "Khách hàng / NCC",
+  "md-coa": "Tài khoản kế toán",
+  "md-banks": "Quỹ & Ngân hàng",
+  "inv-slip-new": "Lập phiếu kho",
+  "inv-slips": "Phiếu kho",
+  "inv-balance": "Tồn kho động",
+  "inv-bom": "Định mức BOM",
+  "inv-prod": "Lệnh sản xuất",
+  "trade-quote": "Lập chứng từ bán/mua",
+  "trade-orders": "Báo giá & PO/SO",
+  "trade-invoices": "Giao/Nhận & Hóa đơn",
+  "trade-links": "Document Links",
+  "acc-journal-new": "Lập bút toán kép",
+  "acc-journals": "Nhật ký chung",
+  "acc-debts": "Công nợ động",
+  "acc-assets": "Tài sản cố định",
+  "acc-reports": "Báo cáo nội bộ",
+  "gw-approvals": "Luồng phê duyệt nội bộ",
+  "gw-board": "Bảng tin",
+  "gw-calendar": "Lịch công ty",
+};
