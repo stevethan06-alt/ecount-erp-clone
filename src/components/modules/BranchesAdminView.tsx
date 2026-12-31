@@ -78,7 +78,7 @@ export function BranchesAdminView() {
       if (!normalizedName) throw new Error("Tên chi nhánh không được để trống.");
       const supabase = createSupabaseBrowserClient();
       if (editingId) {
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from("branches")
           .update({
             code: normalizedCode,
@@ -87,8 +87,11 @@ export function BranchesAdminView() {
             address: address.trim() || null,
             phone: phone.trim() || null,
           })
-          .eq("id", editingId);
+          .eq("id", editingId)
+          .select("id")
+          .maybeSingle();
         if (error) throw error;
+        if (!data) throw new Error("Không tìm thấy chi nhánh cần cập nhật.");
         setNotice({ type: "ok", text: `Đã cập nhật chi nhánh ${normalizedCode}.` });
       } else {
         const { error } = await supabase.from("branches").insert({
@@ -119,11 +122,14 @@ export function BranchesAdminView() {
     setNotice(null);
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("branches")
         .update({ is_active: !row.is_active })
-        .eq("id", row.id);
+        .eq("id", row.id)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Không tìm thấy chi nhánh cần đổi trạng thái.");
       setNotice({
         type: "ok",
         text: `Đã ${row.is_active ? "ngừng" : "kích hoạt"} chi nhánh ${row.code}.`,

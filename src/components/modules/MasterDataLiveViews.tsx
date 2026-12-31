@@ -485,10 +485,19 @@ export function ItemManagementView() {
         is_active: isActive,
       };
       const supabase = createSupabaseBrowserClient();
-      const result = editingId
-        ? await supabase.from("items").update(values).eq("id", editingId)
-        : await supabase.from("items").insert(values);
-      if (result.error) throw result.error;
+      if (editingId) {
+        const { data, error } = await supabase
+          .from("items")
+          .update(values)
+          .eq("id", editingId)
+          .select("id")
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Không tìm thấy hàng hóa cần cập nhật.");
+      } else {
+        const { error } = await supabase.from("items").insert(values);
+        if (error) throw error;
+      }
       resetForm();
       if (await loadData()) {
         setNotice({
@@ -507,11 +516,14 @@ export function ItemManagementView() {
     if (!canEdit) return;
     setNotice(null);
     try {
-      const { error } = await createSupabaseBrowserClient()
+      const { data, error } = await createSupabaseBrowserClient()
         .from("items")
         .update({ is_active: !row.is_active })
-        .eq("id", row.id);
+        .eq("id", row.id)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Không tìm thấy hàng hóa cần đổi trạng thái.");
       if (await loadData()) {
         setNotice({ type: "ok", text: `Đã ${row.is_active ? "tắt" : "bật"} hàng ${row.code}.` });
       }
@@ -555,10 +567,19 @@ export function ItemManagementView() {
         parent_id: parentValue || null,
       };
       const supabase = createSupabaseBrowserClient();
-      const result = editingCategoryId
-        ? await supabase.from("item_categories").update(values).eq("id", editingCategoryId)
-        : await supabase.from("item_categories").insert(values);
-      if (result.error) throw result.error;
+      if (editingCategoryId) {
+        const { data, error } = await supabase
+          .from("item_categories")
+          .update(values)
+          .eq("id", editingCategoryId)
+          .select("id")
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Không tìm thấy nhóm hàng cần cập nhật.");
+      } else {
+        const { error } = await supabase.from("item_categories").insert(values);
+        if (error) throw error;
+      }
       const wasEditing = Boolean(editingCategoryId);
       resetCategoryForm();
       if (await loadData()) {
@@ -843,10 +864,19 @@ export function PartnerManagementView() {
         is_active: isActive,
       };
       const supabase = createSupabaseBrowserClient();
-      const result = editingId
-        ? await supabase.from("partners").update(values).eq("id", editingId)
-        : await supabase.from("partners").insert(values);
-      if (result.error) throw result.error;
+      if (editingId) {
+        const { data, error } = await supabase
+          .from("partners")
+          .update(values)
+          .eq("id", editingId)
+          .select("id")
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Không tìm thấy đối tác cần cập nhật.");
+      } else {
+        const { error } = await supabase.from("partners").insert(values);
+        if (error) throw error;
+      }
       const wasEditing = Boolean(editingId); resetForm();
       if (await loadData()) setNotice({ type: "ok", text: `Đã ${wasEditing ? "cập nhật" : "thêm"} đối tác ${normalizedCode}.` });
     } catch (error) {
@@ -857,8 +887,14 @@ export function PartnerManagementView() {
     if (!canEdit) return;
     setNotice(null);
     try {
-      const { error } = await createSupabaseBrowserClient().from("partners").update({ is_active: !row.is_active }).eq("id", row.id);
+      const { data, error } = await createSupabaseBrowserClient()
+        .from("partners")
+        .update({ is_active: !row.is_active })
+        .eq("id", row.id)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Không tìm thấy đối tác cần đổi trạng thái.");
       if (await loadData()) setNotice({ type: "ok", text: `Đã ${row.is_active ? "tắt" : "bật"} đối tác ${row.code}.` });
     } catch (error) { setNotice({ type: "err", text: getErrorText(error, "Không đổi được trạng thái đối tác") }); }
   }, [canEdit, loadData]);
@@ -959,10 +995,19 @@ export function ChartOfAccountsManagementView() {
         is_detail: isDetail, track_partner: trackPartner, is_active: isActive,
       };
       const supabase = createSupabaseBrowserClient();
-      const result = editingId
-        ? await supabase.from("chart_of_accounts").update(values).eq("id", editingId)
-        : await supabase.from("chart_of_accounts").insert(values);
-      if (result.error) throw result.error;
+      if (editingId) {
+        const { data, error } = await supabase
+          .from("chart_of_accounts")
+          .update(values)
+          .eq("id", editingId)
+          .select("code")
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Không tìm thấy tài khoản kế toán cần cập nhật.");
+      } else {
+        const { error } = await supabase.from("chart_of_accounts").insert(values);
+        if (error) throw error;
+      }
       const wasEditing = Boolean(editingId); resetForm();
       if (await loadData()) setNotice({ type: "ok", text: `Đã ${wasEditing ? "cập nhật" : "thêm"} tài khoản ${normalizedCode}.` });
     } catch (error) { setNotice({ type: "err", text: getErrorText(error, "Không lưu được tài khoản kế toán") }); }
@@ -972,8 +1017,14 @@ export function ChartOfAccountsManagementView() {
     if (!canEdit) return;
     setNotice(null);
     try {
-      const { error } = await createSupabaseBrowserClient().from("chart_of_accounts").update({ is_active: !row.is_active }).eq("id", row.id);
+      const { data, error } = await createSupabaseBrowserClient()
+        .from("chart_of_accounts")
+        .update({ is_active: !row.is_active })
+        .eq("id", row.id)
+        .select("code")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Không tìm thấy tài khoản kế toán cần đổi trạng thái.");
       if (await loadData()) setNotice({ type: "ok", text: `Đã ${row.is_active ? "tắt" : "bật"} tài khoản ${row.code}.` });
     } catch (error) { setNotice({ type: "err", text: getErrorText(error, "Không đổi được trạng thái tài khoản") }); }
   }, [canEdit, loadData]);
@@ -1095,10 +1146,19 @@ export function BankAccountsManagementView() {
         is_active: isActive,
       };
       const supabase = createSupabaseBrowserClient();
-      const result = editingId
-        ? await supabase.from("bank_accounts").update(values).eq("id", editingId)
-        : await supabase.from("bank_accounts").insert(values);
-      if (result.error) throw result.error;
+      if (editingId) {
+        const { data, error } = await supabase
+          .from("bank_accounts")
+          .update(values)
+          .eq("id", editingId)
+          .select("id")
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Không tìm thấy tài khoản quỹ/ngân hàng cần cập nhật.");
+      } else {
+        const { error } = await supabase.from("bank_accounts").insert(values);
+        if (error) throw error;
+      }
       const wasEditing = Boolean(editingId); resetForm();
       if (await loadData()) setNotice({ type: "ok", text: `Đã ${wasEditing ? "cập nhật" : "thêm"} tài khoản ${normalizedCode}.` });
     } catch (error) { setNotice({ type: "err", text: getErrorText(error, "Không lưu được quỹ/ngân hàng") }); }
@@ -1108,8 +1168,14 @@ export function BankAccountsManagementView() {
     if (!canEdit) return;
     setNotice(null);
     try {
-      const { error } = await createSupabaseBrowserClient().from("bank_accounts").update({ is_active: !row.is_active }).eq("id", row.id);
+      const { data, error } = await createSupabaseBrowserClient()
+        .from("bank_accounts")
+        .update({ is_active: !row.is_active })
+        .eq("id", row.id)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Không tìm thấy tài khoản quỹ/ngân hàng cần đổi trạng thái.");
       if (await loadData()) setNotice({ type: "ok", text: `Đã ${row.is_active ? "tắt" : "bật"} tài khoản ${row.code}.` });
     } catch (error) { setNotice({ type: "err", text: getErrorText(error, "Không đổi được trạng thái tài khoản") }); }
   }, [canEdit, loadData]);

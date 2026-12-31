@@ -242,12 +242,15 @@ export function RbacAdminView() {
     setNotice(null);
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("user_profiles")
         .update(patch)
-        .eq("id", userId);
+        .eq("id", userId)
+        .select("id")
+        .maybeSingle();
 
       if (error) throw error;
+      if (!data) throw new Error("Không tìm thấy tài khoản cần cập nhật.");
       setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, ...patch } : u)));
       setNotice({ type: "ok", text: "Đã cập nhật phân quyền tài khoản." });
       await refreshAuth();
@@ -273,15 +276,21 @@ export function RbacAdminView() {
     try {
       const supabase = createSupabaseBrowserClient();
       if (editingRoleId) {
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from("roles")
           .update({
             name,
             description: newRoleDesc.trim() || null,
           })
-          .eq("id", editingRoleId);
+          .eq("id", editingRoleId)
+          .select("id")
+          .maybeSingle();
         if (error) {
           setNotice({ type: "err", text: error.message });
+          return;
+        }
+        if (!data) {
+          setNotice({ type: "err", text: "Không tìm thấy vai trò cần cập nhật." });
           return;
         }
         setNotice({ type: "ok", text: `Đã cập nhật vai trò: ${code}` });
@@ -333,8 +342,14 @@ export function RbacAdminView() {
     setNotice(null);
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase.from("roles").delete().eq("id", role.id);
+      const { data, error } = await supabase
+        .from("roles")
+        .delete()
+        .eq("id", role.id)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Không tìm thấy vai trò cần xóa.");
       setNotice({ type: "ok", text: `Đã xóa vai trò ${role.code}` });
       await loadData();
     } catch (err) {
@@ -365,12 +380,19 @@ export function RbacAdminView() {
         const idsToRemove = toRemove
           .map((c) => permIdByCode.get(c))
           .filter((id): id is string => Boolean(id));
-        const { error: delErr } = await supabase
+        if (idsToRemove.length !== toRemove.length) {
+          throw new Error("Không tìm thấy mã quyền cần gỡ trong dữ liệu hiện tại.");
+        }
+        const { data: deleted, error: delErr } = await supabase
           .from("role_permissions")
           .delete()
           .eq("role_id", selectedRoleId)
-          .in("permission_id", idsToRemove);
+          .in("permission_id", idsToRemove)
+          .select("permission_id");
         if (delErr) throw delErr;
+        if (deleted.length !== idsToRemove.length) {
+          throw new Error("Không thể xóa đầy đủ các quyền đã bỏ chọn.");
+        }
       }
 
       if (toAdd.length > 0) {
@@ -378,8 +400,14 @@ export function RbacAdminView() {
           .map((c) => permIdByCode.get(c))
           .filter((id): id is string => Boolean(id))
           .map((permission_id) => ({ role_id: selectedRoleId, permission_id }));
-        const { error: insErr } = await supabase.from("role_permissions").insert(rows);
+        const { data: inserted, error: insErr } = await supabase
+          .from("role_permissions")
+          .insert(rows)
+          .select("permission_id");
         if (insErr) throw insErr;
+        if (inserted.length !== rows.length) {
+          throw new Error("Không thể lưu đầy đủ các quyền đã chọn.");
+        }
       }
 
       setRolePermMap((prev) => ({

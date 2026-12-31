@@ -38,9 +38,6 @@ import {
   ItemManagementView,
   PartnerManagementView,
 } from "@/components/modules/MasterDataLiveViews";
-import {
-  MOCK_STOCK_BALANCE,
-} from "@/data/mockData";
 import { formatCurrency } from "@/lib/format";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { TabKey } from "@/types/erp";
@@ -49,8 +46,15 @@ function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
   const { configured, hasPermission, profile } = useAuth();
   const canViewApprovals = hasPermission("groupware.view");
   const canViewAccounting = hasPermission("accounting.view");
+  const canViewInventory = hasPermission("inventory.view");
   const [pendingApprovals, setPendingApprovals] = React.useState<number | null>(null);
   const [approvalCountError, setApprovalCountError] = React.useState<string | null>(null);
+  const [stockBalances, setStockBalances] = React.useState<
+    { stock_value: number | null }[] | null
+  >(null);
+  const [stockBalanceError, setStockBalanceError] = React.useState<string | null>(
+    null
+  );
   const [partnerBalances, setPartnerBalances] = React.useState<
     { net_balance: number | null }[] | null
   >(null);
@@ -87,6 +91,45 @@ function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
   }, [configured, canViewApprovals, profile?.branchId, profile?.roleCode]);
 
   React.useEffect(() => {
+    if (!configured || !canViewInventory) {
+      setStockBalances(null);
+      setStockBalanceError(null);
+      return;
+    }
+    if (!profile) {
+      setStockBalances(null);
+      setStockBalanceError("Không xác định được hồ sơ tài khoản.");
+      return;
+    }
+    if (!profile.branchId && profile.roleCode !== "ADMIN") {
+      setStockBalances(null);
+      setStockBalanceError("Tài khoản chưa được gán chi nhánh.");
+      return;
+    }
+
+    let active = true;
+    const supabase = createSupabaseBrowserClient();
+    let query = supabase.from("v_stock_balance").select("stock_value");
+    if (profile.roleCode !== "ADMIN" && profile.branchId) {
+      query = query.eq("branch_id", profile.branchId);
+    }
+    void query.then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setStockBalances(null);
+          setStockBalanceError(`Không tải được giá trị tồn kho: ${error.message}`);
+          return;
+        }
+        setStockBalances(data ?? []);
+        setStockBalanceError(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [configured, canViewInventory, profile?.branchId]);
+
+  React.useEffect(() => {
     if (!configured || !canViewAccounting) {
       setPartnerBalances(null);
       setPartnerBalanceError(null);
@@ -119,7 +162,10 @@ function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
     };
   }, [configured, canViewAccounting, profile?.branchId]);
 
-  const totalStockValue = MOCK_STOCK_BALANCE.reduce((s, r) => s + r.stockValue, 0);
+  const totalStockValue = (stockBalances ?? []).reduce(
+    (sum, row) => sum + Number(row.stock_value ?? 0),
+    0
+  );
   const totalReceivable = (partnerBalances ?? [])
     .filter((partner) => Number(partner.net_balance) > 0)
     .reduce((sum, partner) => sum + Number(partner.net_balance), 0);
@@ -135,8 +181,11 @@ function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
             Giá trị tồn kho (từ stock_ledger)
           </div>
           <div className="mt-1 text-lg font-semibold tabular-nums text-slate-800">
-            {formatCurrency(totalStockValue)} đ
+            {stockBalances === null ? "—" : `${formatCurrency(totalStockValue)} đ`}
           </div>
+          {stockBalanceError && (
+            <p className="mt-1 text-[10px] text-rose-600">{stockBalanceError}</p>
+          )}
           <button
             type="button"
             onClick={() => onOpenTab("inv-balance")}
@@ -271,7 +320,7 @@ function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
       <div className="flex items-center gap-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
         <AlertCircle className="h-4 w-4 shrink-0" />
         <span>
-          Đã kết nối Supabase Auth &amp; RBAC (project <code>ecount-erp</code>). Các bảng danh mục/chứng từ đang hiển thị dữ liệu mẫu để test UI; phân hệ <strong>Hệ thống &amp; Phân quyền → Vai trò &amp; Quyền</strong> đã chạy CRUD thật trên Supabase và thực thi RLS trực tiếp ở PostgreSQL.
+          KPI công nợ và tồn kho đọc dữ liệu thật từ Supabase; các phân hệ đã triển khai dùng dữ liệu trực tiếp theo RLS. Tài sản cố định, bảng tin và lịch vẫn là placeholder.
         </span>
       </div>
     </div>

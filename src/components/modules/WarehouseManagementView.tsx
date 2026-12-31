@@ -146,10 +146,19 @@ export function WarehouseManagementView() {
         branch_id: normalizedBranchId,
         wh_type: warehouseType,
       };
-      const result = editingId
-        ? await supabase.from("warehouses").update(values).eq("id", editingId)
-        : await supabase.from("warehouses").insert(values);
-      if (result.error) throw result.error;
+      if (editingId) {
+        const { data, error } = await supabase
+          .from("warehouses")
+          .update(values)
+          .eq("id", editingId)
+          .select("id")
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Không tìm thấy kho cần cập nhật.");
+      } else {
+        const { error } = await supabase.from("warehouses").insert(values);
+        if (error) throw error;
+      }
 
       resetForm();
       if (await loadRows()) {
@@ -178,11 +187,14 @@ export function WarehouseManagementView() {
     setNotice(null);
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("warehouses")
         .update({ is_active: !row.is_active })
-        .eq("id", row.id);
+        .eq("id", row.id)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Không tìm thấy kho cần đổi trạng thái.");
       if (await loadRows()) {
         setNotice({
           type: "ok",
