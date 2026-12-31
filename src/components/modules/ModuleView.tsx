@@ -31,6 +31,7 @@ import { WarehouseManagementView } from "@/components/modules/WarehouseManagemen
 import {
   InventoryDocumentsView,
   StockBalanceLiveView,
+  type InventoryTransferStepPrefill,
 } from "@/components/modules/InventoryDocumentsLiveViews";
 import {
   BankAccountsManagementView,
@@ -384,6 +385,19 @@ export function ModuleView({
   onOpenTab: (k: TabKey) => void;
 }) {
   const { hasPermission } = useAuth();
+  const [transferPrefill, setTransferPrefill] =
+    React.useState<InventoryTransferStepPrefill | null>(null);
+  const clearTransferPrefill = React.useCallback(
+    () => setTransferPrefill(null),
+    []
+  );
+  const createTransferStep = React.useCallback(
+    (prefill: InventoryTransferStepPrefill) => {
+      setTransferPrefill(prefill);
+      onOpenTab("inv-slip-new");
+    },
+    [onOpenTab]
+  );
   const mod = TAB_MODULE_MAP[tabKey];
 
   if (mod && !hasPermission(`${mod}.view`)) {
@@ -427,10 +441,12 @@ export function ModuleView({
           docPrefix="PN"
           canCreate={hasPermission("inventory.create")}
           canApprove={hasPermission("inventory.approve")}
+          transferPrefill={transferPrefill}
+          onTransferPrefillConsumed={clearTransferPrefill}
         />
       );
     case "inv-slips":
-      return <InventoryDocumentsView />;
+      return <InventoryDocumentsView onCreateTransferStep={createTransferStep} />;
     case "inv-balance":
       return <StockBalanceLiveView />;
     case "inv-bom":

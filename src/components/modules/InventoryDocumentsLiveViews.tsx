@@ -6,6 +6,12 @@ import { CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthContext";
 import { ErpDataTable } from "@/components/data-grid/ErpDataTable";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import {
+  getWarehouseGroup,
+  WarehouseGroupBadge,
+  WAREHOUSE_GROUP_FILTERS,
+  type WarehouseGroupFilter,
+} from "@/components/modules/WarehouseClassification";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { formatCurrency, formatQty } from "@/lib/format";
 import type { Database } from "@/types/database.types";
@@ -22,14 +28,30 @@ type InventoryDocTableRow = {
   doc_date: string;
   doc_type: string;
   warehouse: string;
+  warehouseCode: string | null;
   target_warehouse: string;
+  targetWarehouseCode: string | null;
   total_qty: number;
   total_amount: number;
   line_count: number;
   status: InventoryDocument["status"];
   reference_note: string | null;
+  transferLines: {
+    item_id: string;
+    qty: number;
+    unit_cost: number;
+    lot_no: string | null;
+    note: string | null;
+  }[];
 };
 type StockBalance = Database["public"]["Views"]["v_stock_balance"]["Row"];
+
+export type InventoryTransferStepPrefill = {
+  sourceCode: string;
+  targetCode: string;
+  referenceNote: string;
+  lines: InventoryDocTableRow["transferLines"];
+};
 
 function errorText(error: unknown, fallback: string) {
   if (error instanceof Error) return `${fallback}: ${error.message}`;
@@ -68,7 +90,11 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   PROD_RECEIPT: "Nhập sản xuất",
 };
 
-export function InventoryDocumentsView() {
+export function InventoryDocumentsView({
+  onCreateTransferStep,
+}: {
+  onCreateTransferStep?: (prefill: InventoryTransferStepPrefill) => void;
+}) {
   const { configured, hasPermission, profile, isAdmin } = useAuth();
   const [rows, setRows] = useState<InventoryDocTableRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,9 +102,25 @@ export function InventoryDocumentsView() {
     null
   );
   const [workingId, setWorkingId] = useState<string | null>(null);
+  const [warehouseGroupFilter, setWarehouseGroupFilter] =
+    useState<WarehouseGroupFilter>("ALL");
   const canApprove = hasPermission("inventory.approve");
   const canCancel = hasPermission("inventory.delete");
+  const canCreate = hasPermission("inventory.create");
   const canExport = hasPermission("inventory.export");
+  const visibleRows = useMemo(
+    () =>
+      warehouseGroupFilter === "ALL"
+        ? rows
+        : rows.filter(
+            (row) =>
+              (row.warehouseCode &&
+                getWarehouseGroup(row.warehouseCode) === warehouseGroupFilter) ||
+              (row.targetWarehouseCode &&
+                getWarehouseGroup(row.targetWarehouseCode) === warehouseGroupFilter)
+          ),
+    [rows, warehouseGroupFilter]
+  );
 
   const loadRows = useCallback(async () => {
     if (!configured) {
@@ -137,6 +179,7 @@ export function InventoryDocumentsView() {
         string,
         { qty: number; amount: number; count: number }
       >();
+      const linesByDocument = new Map<string, InventoryLine[]>();
       for (const line of lines) {
         const total = totalsByDocument.get(line.document_id) ?? {
           qty: 0,
@@ -147,6 +190,9 @@ export function InventoryDocumentsView() {
         total.amount += Math.abs(line.qty * line.unit_cost);
         total.count += 1;
         totalsByDocument.set(line.document_id, total);
+        const documentLines = linesByDocument.get(line.document_id) ?? [];
+        documentLines.push(line);
+        linesByDocument.set(line.document_id, documentLines);
       }
 
       setRows(
@@ -164,14 +210,23 @@ export function InventoryDocumentsView() {
             warehouse: warehouse
               ? `${warehouse.code} — ${warehouse.name}`
               : document.warehouse_id,
+            warehouseCode: warehouse?.code ?? null,
             target_warehouse: targetWarehouse
               ? `${targetWarehouse.code} — ${targetWarehouse.name}`
               : "",
+            targetWarehouseCode: targetWarehouse?.code ?? null,
             total_qty: totals?.qty ?? 0,
             total_amount: totals?.amount ?? 0,
             line_count: totals?.count ?? 0,
             status: document.status,
             reference_note: document.reference_note,
+            transferLines: (linesByDocument.get(document.id) ?? []).map((line) => ({
+              item_id: line.item_id,
+              qty: line.qty,
+              unit_cost: line.unit_cost,
+              lot_no: line.lot_no,
+              note: line.note,
+            })),
           };
         })
       );
@@ -261,8 +316,33 @@ export function InventoryDocumentsView() {
         cell: ({ getValue }) =>
           DOC_TYPE_LABELS[String(getValue())] ?? String(getValue()),
       },
-      { accessorKey: "warehouse", header: "Kho" },
-      { accessorKey: "target_warehouse", header: "Kho đích" },
+      {
+        accessorKey: "warehouse",
+        header: "Kho nguồn",
+        cell: ({ row, getValue }) => (
+          <div className="flex items-center gap-1.5">
+            {row.original.warehouseCode && (
+              <WarehouseGroupBadge code={row.original.warehouseCode} />
+            )}
+            <span>{String(getValue() ?? "—")}</span>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "target_warehouse",
+        header: "Kho đích",
+        cell: ({ row, getValue }) =>
+          row.original.target_warehouse ? (
+            <div className="flex items-center gap-1.5">
+              {row.original.targetWarehouseCode && (
+                <WarehouseGroupBadge code={row.original.targetWarehouseCode} />
+              )}
+              <span>{String(getValue())}</span>
+            </div>
+          ) : (
+            "—"
+          ),
+      },
       {
         accessorKey: "line_count",
         header: "Số dòng",
@@ -302,8 +382,41 @@ export function InventoryDocumentsView() {
         cell: ({ row }) => {
           const document = row.original;
           const working = workingId === document.id;
+          const intermediateCode = document.targetWarehouseCode;
+          const nextStepTargets =
+            document.doc_type === "TRANSFER" &&
+            document.status === "APPROVED" &&
+            intermediateCode === "K-TC-DA"
+              ? ["K-DA"]
+              : document.doc_type === "TRANSFER" &&
+                  document.status === "APPROVED" &&
+                  intermediateCode === "K-TC-SX"
+                ? ["K-BTP", "K-TP"]
+                : [];
           return (
             <div className="flex items-center gap-1">
+              {canCreate &&
+                onCreateTransferStep &&
+                intermediateCode &&
+                nextStepTargets.map((targetCode) => (
+                  <button
+                    key={targetCode}
+                    type="button"
+                    disabled={working}
+                    onClick={() =>
+                      onCreateTransferStep({
+                        sourceCode: intermediateCode,
+                        targetCode,
+                        referenceNote: document.doc_no,
+                        lines: document.transferLines,
+                      })
+                    }
+                    className="inline-flex h-7 items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 text-[10px] font-semibold text-amber-900 disabled:opacity-50"
+                    title={`Tạo phiếu DRAFT bước 2 từ ${document.targetWarehouseCode} đến ${targetCode}`}
+                  >
+                    Lập bước 2 → {targetCode}
+                  </button>
+                ))}
               {canApprove && document.status === "DRAFT" && (
                 <button
                   type="button"
@@ -345,20 +458,38 @@ export function InventoryDocumentsView() {
         <ErpDataTable
           title="3.2 Danh sách chứng từ kho"
           subtitle="Dữ liệu từ inventory_documents và inventory_document_lines; duyệt/hủy qua RPC có ghi sổ cái giao dịch."
-          data={rows}
+          data={visibleRows}
           columns={columns}
           exportFileName="chung-tu-kho"
           canExport={canExport}
           toolbarExtra={
-            <button
-              type="button"
-              onClick={() => void loadRows()}
-              disabled={loading || !configured}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Tải lại
-            </button>
+            <>
+              <select
+                aria-label="Lọc chứng từ theo nhóm kho"
+                value={warehouseGroupFilter}
+                onChange={(event) =>
+                  setWarehouseGroupFilter(
+                    event.target.value as WarehouseGroupFilter
+                  )
+                }
+                className="h-8 shrink-0 rounded-md border border-slate-200 bg-white px-2 text-xs"
+              >
+                {WAREHOUSE_GROUP_FILTERS.map((group) => (
+                  <option key={group.value} value={group.value}>
+                    {group.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void loadRows()}
+                disabled={loading || !configured}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                Tải lại
+              </button>
+            </>
           }
         />
       </div>
@@ -371,6 +502,8 @@ export function StockBalanceLiveView() {
   const [rows, setRows] = useState<StockBalance[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [warehouseGroupFilter, setWarehouseGroupFilter] =
+    useState<WarehouseGroupFilter>("ALL");
   const canExport = hasPermission("inventory.export");
 
   const loadRows = useCallback(async () => {
@@ -410,9 +543,42 @@ export function StockBalanceLiveView() {
     void loadRows();
   }, [loadRows]);
 
+  const visibleRows = useMemo(
+    () =>
+      warehouseGroupFilter === "ALL"
+        ? rows
+        : rows.filter(
+            (row) =>
+              getWarehouseGroup(row.warehouse_code) === warehouseGroupFilter
+          ),
+    [rows, warehouseGroupFilter]
+  );
+  const inTransitRows = visibleRows.filter(
+    (row) =>
+      getWarehouseGroup(row.warehouse_code) === "TRANSFER" &&
+      Number(row.qty_on_hand ?? 0) > 0
+  );
+
   const columns = useMemo<ColumnDef<StockBalance, unknown>[]>(
     () => [
-      { accessorKey: "warehouse_code", header: "Mã kho" },
+      {
+        accessorKey: "warehouse_code",
+        header: "Mã kho",
+        cell: ({ row, getValue }) => {
+          const code = row.original.warehouse_code;
+          const isInTransit =
+            getWarehouseGroup(code) === "TRANSFER" &&
+            Number(row.original.qty_on_hand ?? 0) > 0;
+          return (
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono">{String(getValue() ?? "—")}</span>
+              {code && (
+                <WarehouseGroupBadge code={code} transitAlert={isInTransit} />
+              )}
+            </div>
+          );
+        },
+      },
       { accessorKey: "warehouse_name", header: "Tên kho" },
       { accessorKey: "item_code", header: "Mã hàng" },
       { accessorKey: "item_name", header: "Tên hàng hóa" },
@@ -421,11 +587,27 @@ export function StockBalanceLiveView() {
       {
         accessorKey: "qty_on_hand",
         header: "Tồn kho",
-        cell: ({ getValue }) => (
-          <span className="block text-right font-medium tabular-nums text-indigo-700">
-            {formatQty(Number(getValue() ?? 0))}
-          </span>
-        ),
+        cell: ({ row, getValue }) => {
+          const qty = Number(getValue() ?? 0);
+          const isInTransit =
+            getWarehouseGroup(row.original.warehouse_code) === "TRANSFER" &&
+            qty > 0;
+          return (
+            <span
+              className={`block text-right font-semibold tabular-nums ${
+                isInTransit
+                  ? "rounded bg-amber-100 px-2 py-1 text-amber-950 ring-1 ring-amber-300"
+                  : "text-indigo-700"
+              }`}
+              title={isInTransit ? "Hàng đang nằm tại kho trung chuyển, chưa xác nhận nhập kho đích." : undefined}
+            >
+              {formatQty(qty)}
+              {isInTransit && (
+                <span className="ml-1 text-[9px] font-bold uppercase">Đang trung chuyển</span>
+              )}
+            </span>
+          );
+        },
       },
       {
         accessorKey: "avg_unit_cost",
@@ -462,24 +644,50 @@ export function StockBalanceLiveView() {
       {!configured && (
         <Notice error>Supabase chưa được cấu hình; tồn kho không khả dụng.</Notice>
       )}
+      {inTransitRows.length > 0 && (
+        <div
+          role="status"
+          className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950"
+        >
+          Có {inTransitRows.length} dòng hàng tồn dương tại kho trung chuyển; đối chiếu phiếu chuyển và lập bước 2 khi hàng đã đến kho đích.
+        </div>
+      )}
       <div className="min-h-0 min-w-0 flex-1">
         <ErpDataTable
           title="3.3 Tồn kho tức thời (Ledger)"
           subtitle="Đọc từ v_stock_balance, tổng hợp stock_ledger; sổ cái chỉ được ghi qua RPC duyệt/hủy."
-          data={rows}
+          data={visibleRows}
           columns={columns}
           exportFileName="ton-kho-tuc-thoi"
           canExport={canExport}
           toolbarExtra={
-            <button
-              type="button"
-              onClick={() => void loadRows()}
-              disabled={loading || !configured}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Tải lại
-            </button>
+            <>
+              <select
+                aria-label="Lọc tồn kho theo nhóm kho"
+                value={warehouseGroupFilter}
+                onChange={(event) =>
+                  setWarehouseGroupFilter(
+                    event.target.value as WarehouseGroupFilter
+                  )
+                }
+                className="h-8 shrink-0 rounded-md border border-slate-200 bg-white px-2 text-xs"
+              >
+                {WAREHOUSE_GROUP_FILTERS.map((group) => (
+                  <option key={group.value} value={group.value}>
+                    {group.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void loadRows()}
+                disabled={loading || !configured}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                Tải lại
+              </button>
+            </>
           }
         />
       </div>

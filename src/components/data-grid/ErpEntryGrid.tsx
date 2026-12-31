@@ -3,6 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Plus, Save, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthContext";
+import {
+  WarehouseGroupBadge,
+} from "@/components/modules/WarehouseClassification";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Database } from "@/types/database.types";
 
@@ -39,6 +42,19 @@ interface ErpEntryGridProps {
   docPrefix: string;
   canCreate?: boolean;
   canApprove?: boolean;
+  transferPrefill?: {
+    sourceCode: string;
+    targetCode: string;
+    referenceNote: string;
+    lines: {
+      item_id: string;
+      qty: number;
+      unit_cost: number;
+      lot_no: string | null;
+      note: string | null;
+    }[];
+  } | null;
+  onTransferPrefillConsumed?: () => void;
 }
 
 interface PendingDraft {
@@ -53,6 +69,51 @@ const DOC_TYPES: { value: InventoryDocType; label: string }[] = [
   { value: "TRANSFER", label: "Chuyển kho" },
   { value: "ADJUST", label: "Điều chỉnh tăng" },
 ];
+
+const TRANSFER_PRESETS = [
+  {
+    key: "project-from-finished",
+    flow: "Dự án",
+    label: "Bước 1: K-TP → K-TC-DA",
+    sourceCode: "K-TP",
+    targetCode: "K-TC-DA",
+  },
+  {
+    key: "project-from-material",
+    flow: "Dự án",
+    label: "Bước 1: K-NVL → K-TC-DA",
+    sourceCode: "K-NVL",
+    targetCode: "K-TC-DA",
+  },
+  {
+    key: "project-receipt",
+    flow: "Dự án",
+    label: "Bước 2: K-TC-DA → K-DA",
+    sourceCode: "K-TC-DA",
+    targetCode: "K-DA",
+  },
+  {
+    key: "production-issue",
+    flow: "Sản xuất",
+    label: "Bước 1: K-NVL → K-TC-SX",
+    sourceCode: "K-NVL",
+    targetCode: "K-TC-SX",
+  },
+  {
+    key: "production-to-semi",
+    flow: "Sản xuất",
+    label: "Bước 2: K-TC-SX → K-BTP",
+    sourceCode: "K-TC-SX",
+    targetCode: "K-BTP",
+  },
+  {
+    key: "production-to-finished",
+    flow: "Sản xuất",
+    label: "Bước 2: K-TC-SX → K-TP",
+    sourceCode: "K-TC-SX",
+    targetCode: "K-TP",
+  },
+] as const;
 
 function localDate() {
   const now = new Date();
@@ -105,6 +166,8 @@ export function ErpEntryGrid({
   docPrefix,
   canCreate = true,
   canApprove = true,
+  transferPrefill = null,
+  onTransferPrefillConsumed,
 }: ErpEntryGridProps) {
   const [items, setItems] = useState<ItemRow[]>([]);
   const [warehouses, setWarehouses] = useState<WarehouseRow[]>([]);
@@ -118,6 +181,9 @@ export function ErpEntryGrid({
   const [docNote, setDocNote] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [targetWarehouseId, setTargetWarehouseId] = useState("");
+  const [selectedTransferPreset, setSelectedTransferPreset] = useState<string | null>(
+    null
+  );
   const [lines, setLines] = useState<DraftLine[]>([
     blankLine(1),
     blankLine(2),
@@ -202,7 +268,71 @@ export function ErpEntryGrid({
     }
   }, [warehouseId, warehouses]);
 
+  useEffect(() => {
+    if (!transferPrefill || loading) return;
+    const source = warehouses.find(
+      (warehouse) => warehouse.code.toUpperCase() === transferPrefill.sourceCode
+    );
+    const target = warehouses.find(
+      (warehouse) => warehouse.code.toUpperCase() === transferPrefill.targetCode
+    );
+    if (!source || !target) {
+      const missingCodes = [
+        !source ? transferPrefill.sourceCode : null,
+        !target ? transferPrefill.targetCode : null,
+      ].filter((code): code is string => code !== null);
+      setStatusError(true);
+      setStatusMsg(
+        `Không tải được kho ${missingCodes.join(", ")} để lập bước chuyển tiếp. Kiểm tra chi nhánh và danh mục kho.`
+      );
+      onTransferPrefillConsumed?.();
+      return;
+    }
+    const prefilledLines: DraftLine[] = [];
+    for (const [index, transferLine] of transferPrefill.lines.entries()) {
+      const item = items.find((candidate) => candidate.id === transferLine.item_id);
+      if (!item) {
+        setStatusError(true);
+        setStatusMsg(
+          "Không tìm thấy hàng hóa của phiếu chuyển gốc trong danh mục đang hoạt động; hãy kiểm tra danh mục trước khi lập bước 2."
+        );
+        onTransferPrefillConsumed?.();
+        return;
+      }
+      prefilledLines.push({
+        ...blankLine(index + 1),
+        itemId: item.id,
+        itemCode: item.code,
+        itemName: item.name,
+        unit: item.unit,
+        qty: transferLine.qty,
+        unitCost: transferLine.unit_cost,
+        lotNo: transferLine.lot_no ?? "",
+        note: transferLine.note ?? "",
+      });
+    }
+
+    setDocType("TRANSFER");
+    setWarehouseId(source.id);
+    setTargetWarehouseId(target.id);
+    setDocNote(`Bước 2 từ phiếu ${transferPrefill.referenceNote}`);
+    if (prefilledLines.length > 0) setLines(prefilledLines);
+    setSelectedTransferPreset(
+      TRANSFER_PRESETS.find(
+        (preset) =>
+          preset.sourceCode === transferPrefill.sourceCode &&
+          preset.targetCode === transferPrefill.targetCode
+      )?.key ?? null
+    );
+    setStatusError(false);
+    setStatusMsg(null);
+    onTransferPrefillConsumed?.();
+  }, [items, loading, onTransferPrefillConsumed, transferPrefill, warehouses]);
+
   const selectedWarehouse = warehouses.find((warehouse) => warehouse.id === warehouseId);
+  const selectedTargetWarehouse = warehouses.find(
+    (warehouse) => warehouse.id === targetWarehouseId
+  );
   const transferTargets = selectedWarehouse
     ? warehouses.filter(
         (warehouse) =>
@@ -298,8 +428,38 @@ export function ErpEntryGrid({
     setDocNo(createDocNo(docPrefix));
     setDocNote("");
     setTargetWarehouseId("");
+    setSelectedTransferPreset(null);
     setLines([blankLine(1), blankLine(2), blankLine(3)]);
     setActiveSuggestRow(null);
+  };
+
+  const applyTransferPreset = (presetKey: string) => {
+    const preset = TRANSFER_PRESETS.find((entry) => entry.key === presetKey);
+    if (!preset || pendingDraft) return;
+    const source = warehouses.find(
+      (warehouse) => warehouse.code.toUpperCase() === preset.sourceCode
+    );
+    const target = warehouses.find(
+      (warehouse) => warehouse.code.toUpperCase() === preset.targetCode
+    );
+    const missingCodes = [
+      !source ? preset.sourceCode : null,
+      !target ? preset.targetCode : null,
+    ].filter(Boolean);
+    if (!source || !target) {
+      setStatusError(true);
+      setStatusMsg(
+        `Thiếu kho ${missingCodes.join(", ")} trong chi nhánh hiện tại. Tải lại danh mục hoặc khởi tạo bộ kho mẫu tại 2.2.`
+      );
+      return;
+    }
+
+    setDocType("TRANSFER");
+    setWarehouseId(source.id);
+    setTargetWarehouseId(target.id);
+    setSelectedTransferPreset(preset.key);
+    setStatusMsg(null);
+    setStatusError(false);
   };
 
   const handleSave = async (targetStatus: "DRAFT" | "APPROVED") => {
@@ -529,7 +689,11 @@ export function ErpEntryGrid({
             <select
               value={docType}
               disabled={Boolean(pendingDraft)}
-              onChange={(event) => setDocType(event.target.value as InventoryDocType)}
+              onChange={(event) => {
+                setDocType(event.target.value as InventoryDocType);
+                setTargetWarehouseId("");
+                setSelectedTransferPreset(null);
+              }}
               className="h-8 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-xs disabled:bg-slate-100"
             >
               {DOC_TYPES.map((type) => (
@@ -546,6 +710,7 @@ export function ErpEntryGrid({
               onChange={(event) => {
                 setWarehouseId(event.target.value);
                 setTargetWarehouseId("");
+                setSelectedTransferPreset(null);
               }}
               className="h-8 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-xs disabled:bg-slate-100"
             >
@@ -556,6 +721,9 @@ export function ErpEntryGrid({
                 </option>
               ))}
             </select>
+            {selectedWarehouse && (
+              <WarehouseGroupBadge code={selectedWarehouse.code} />
+            )}
           </label>
           {docType === "TRANSFER" ? (
             <label className="flex min-w-0 flex-col gap-0.5 text-[11px] font-medium text-slate-600">
@@ -564,7 +732,10 @@ export function ErpEntryGrid({
                 required
                 value={targetWarehouseId}
                 disabled={Boolean(pendingDraft)}
-                onChange={(event) => setTargetWarehouseId(event.target.value)}
+                onChange={(event) => {
+                  setTargetWarehouseId(event.target.value);
+                  setSelectedTransferPreset(null);
+                }}
                 className="h-8 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-xs disabled:bg-slate-100"
               >
                 <option value="">Chọn kho đích</option>
@@ -574,6 +745,9 @@ export function ErpEntryGrid({
                   </option>
                 ))}
               </select>
+              {selectedTargetWarehouse && (
+                <WarehouseGroupBadge code={selectedTargetWarehouse.code} />
+              )}
             </label>
           ) : (
             <label className="flex min-w-0 flex-col gap-0.5 text-[11px] font-medium text-slate-600">
@@ -600,6 +774,54 @@ export function ErpEntryGrid({
             </label>
           )}
         </div>
+
+        {docType === "TRANSFER" && (
+          <div className="mt-2 rounded-md border border-cyan-200 bg-cyan-50 p-2.5">
+            <p className="text-[11px] font-semibold text-cyan-950">
+              Gợi ý chuyển qua kho trung chuyển
+            </p>
+            <p className="mt-0.5 text-[10px] text-cyan-900">
+              Mỗi bước là một phiếu chuyển riêng. Duyệt bước 1 để ghi hàng vào kho trung chuyển; chỉ lập và duyệt bước 2 khi hàng đã đến kho đích.
+            </p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {(["Dự án", "Sản xuất"] as const).map((flow) => (
+                <div key={flow} className="rounded border border-cyan-100 bg-white p-2">
+                  <p className="mb-1 text-[10px] font-semibold text-slate-700">
+                    Luồng {flow.toLowerCase()}
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {TRANSFER_PRESETS.filter((preset) => preset.flow === flow).map(
+                      (preset) => (
+                        <button
+                          key={preset.key}
+                          type="button"
+                          aria-pressed={selectedTransferPreset === preset.key}
+                          disabled={Boolean(pendingDraft) || loading || saving}
+                          onClick={() => applyTransferPreset(preset.key)}
+                          className={`rounded border px-2 py-1 text-[10px] font-medium disabled:opacity-50 ${
+                            selectedTransferPreset === preset.key
+                              ? "border-indigo-500 bg-indigo-50 text-indigo-800"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {selectedTransferPreset && (
+              <p
+                role="note"
+                className="mt-2 rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[10px] text-indigo-900"
+              >
+                Đã điền tuyến chuyển. Đây vẫn là phiếu nhập tay; kiểm tra số lượng thực nhận, sau đó lưu nháp và duyệt riêng bước này.
+              </p>
+            )}
+          </div>
+        )}
 
         {statusMsg && (
           <div

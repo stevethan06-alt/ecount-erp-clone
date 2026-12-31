@@ -1,11 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthContext";
 import { ErpDataTable } from "@/components/data-grid/ErpDataTable";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import {
+  getWarehouseGroup,
+  WarehouseGroupBadge,
+  WAREHOUSE_GROUP_FILTERS,
+  type WarehouseGroupFilter,
+} from "@/components/modules/WarehouseClassification";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Database } from "@/types/database.types";
 
@@ -29,12 +35,22 @@ const WAREHOUSE_TYPES: { value: WarehouseType; label: string }[] = [
   { value: "DEFECTIVE", label: "Kho hàng lỗi" },
 ];
 
+const INITIAL_WAREHOUSES = [
+  { code: "K-NVL", name: "Kho Nguyên vật liệu" },
+  { code: "K-BTP", name: "Kho Bán thành phẩm" },
+  { code: "K-TP", name: "Kho Thành phẩm" },
+  { code: "K-DA", name: "Kho Dự án" },
+  { code: "K-TC-SX", name: "Kho Trung chuyển Sản xuất" },
+  { code: "K-TC-DA", name: "Kho Trung chuyển Dự án" },
+] as const;
+
 export function WarehouseManagementView() {
-  const { configured, hasPermission } = useAuth();
+  const { configured, hasPermission, profile } = useAuth();
   const [rows, setRows] = useState<WarehouseWithBranch[]>([]);
   const [branches, setBranches] = useState<BranchRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [notice, setNotice] = useState<{
     type: "ok" | "err";
     text: string;
@@ -44,6 +60,8 @@ export function WarehouseManagementView() {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [branchId, setBranchId] = useState("");
+  const [templateBranchId, setTemplateBranchId] = useState("");
+  const [groupFilter, setGroupFilter] = useState<WarehouseGroupFilter>("ALL");
   const [warehouseType, setWarehouseType] = useState<WarehouseType>("STANDARD");
 
   const canCreate = hasPermission("master.create");
@@ -97,6 +115,24 @@ export function WarehouseManagementView() {
   useEffect(() => {
     void loadRows();
   }, [loadRows]);
+
+  useEffect(() => {
+    if (branches.some((branch) => branch.id === templateBranchId && branch.is_active)) {
+      return;
+    }
+    const preferredBranch =
+      branches.find((branch) => branch.id === profile?.branchId && branch.is_active) ??
+      branches.find((branch) => branch.is_active);
+    setTemplateBranchId(preferredBranch?.id ?? "");
+  }, [branches, profile?.branchId, templateBranchId]);
+
+  const visibleRows = useMemo(
+    () =>
+      groupFilter === "ALL"
+        ? rows
+        : rows.filter((row) => getWarehouseGroup(row.code) === groupFilter),
+    [groupFilter, rows]
+  );
 
   const resetForm = () => {
     setDialogOpen(false);
@@ -212,9 +248,84 @@ export function WarehouseManagementView() {
     }
   };
 
+  const initializeWarehouseSet = async () => {
+    if (!configured || !canCreate || seeding) return;
+    setSeeding(true);
+    setNotice(null);
+    try {
+      const selectedBranch = branches.find(
+        (branch) => branch.id === templateBranchId && branch.is_active
+      );
+      if (!selectedBranch) {
+        throw new Error("Vui lòng chọn chi nhánh đang hoạt động để khởi tạo bộ kho.");
+      }
+
+      const existingByCode = new Map(
+        rows.map((row) => [row.code.trim().toUpperCase(), row])
+      );
+      const codesInOtherBranches = INITIAL_WAREHOUSES.filter((warehouse) => {
+        const existing = existingByCode.get(warehouse.code);
+        return existing && existing.branch_id !== selectedBranch.id;
+      }).map((warehouse) => warehouse.code);
+      if (codesInOtherBranches.length > 0) {
+        throw new Error(
+          `Các mã ${codesInOtherBranches.join(", ")} đã được dùng ở chi nhánh khác; mã kho là duy nhất toàn hệ thống.`
+        );
+      }
+
+      const missingWarehouses = INITIAL_WAREHOUSES.filter(
+        (warehouse) => !existingByCode.has(warehouse.code)
+      );
+      if (missingWarehouses.length === 0) {
+        setNotice({
+          type: "ok",
+          text: `Bộ 6 kho mẫu đã tồn tại tại chi nhánh ${selectedBranch.code}.`,
+        });
+        return;
+      }
+
+      const { data, error } = await createSupabaseBrowserClient()
+        .from("warehouses")
+        .insert(
+          missingWarehouses.map((warehouse) => ({
+            ...warehouse,
+            branch_id: selectedBranch.id,
+            wh_type: "STANDARD",
+            is_active: true,
+          }))
+        )
+        .select("code");
+      if (error) throw error;
+      if (data.length !== missingWarehouses.length) {
+        throw new Error("Supabase không xác nhận đã tạo đủ các kho mẫu.");
+      }
+      if (!(await loadRows())) return;
+      setNotice({
+        type: "ok",
+        text: `Đã khởi tạo ${data.length} kho mẫu tại chi nhánh ${selectedBranch.code}.`,
+      });
+    } catch (error) {
+      setNotice({
+        type: "err",
+        text:
+          error instanceof Error
+            ? `Không khởi tạo được bộ kho mẫu: ${error.message}`
+            : "Không khởi tạo được bộ kho mẫu trên Supabase.",
+      });
+    } finally {
+      setSeeding(false);
+    }
+  };
+
   const columns: ColumnDef<WarehouseWithBranch, unknown>[] = [
     { accessorKey: "code", header: "Mã kho" },
     { accessorKey: "name", header: "Tên kho" },
+    {
+      id: "warehouse_group",
+      header: "Nhóm kho",
+      accessorFn: (row) => getWarehouseGroup(row.code),
+      cell: ({ row }) => <WarehouseGroupBadge code={row.original.code} />,
+    },
     {
       id: "branch",
       header: "Chi nhánh",
@@ -223,7 +334,7 @@ export function WarehouseManagementView() {
     },
     {
       accessorKey: "wh_type",
-      header: "Loại kho",
+      header: "Kiểu kho (DB)",
       cell: ({ getValue }) =>
         WAREHOUSE_TYPES.find((type) => type.value === getValue())?.label ??
         String(getValue()),
@@ -299,12 +410,26 @@ export function WarehouseManagementView() {
         <ErpDataTable
           title="2.2 Danh mục Kho hàng"
           subtitle="Dữ liệu trực tiếp từ public.warehouses, liên kết public.branches"
-          data={rows}
+          data={visibleRows}
           columns={columns}
           exportFileName="danh-muc-kho"
           canExport={canExport}
           toolbarExtra={
             <>
+              <select
+                aria-label="Lọc theo nhóm kho"
+                value={groupFilter}
+                onChange={(event) =>
+                  setGroupFilter(event.target.value as WarehouseGroupFilter)
+                }
+                className="h-8 shrink-0 rounded-md border border-slate-200 bg-white px-2 text-xs"
+              >
+                {WAREHOUSE_GROUP_FILTERS.map((group) => (
+                  <option key={group.value} value={group.value}>
+                    {group.label}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => void loadRows()}
@@ -317,15 +442,41 @@ export function WarehouseManagementView() {
                 Tải lại
               </button>
               {canCreate && (
-                <button
-                  type="button"
-                  onClick={openCreate}
-                  disabled={!configured}
-                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-indigo-600 px-2.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Thêm kho mới
-                </button>
+                <>
+                  <select
+                    aria-label="Chi nhánh khởi tạo bộ kho mẫu"
+                    value={templateBranchId}
+                    onChange={(event) => setTemplateBranchId(event.target.value)}
+                    disabled={!configured || seeding}
+                    className="h-8 shrink-0 rounded-md border border-slate-200 bg-white px-2 text-xs disabled:opacity-50"
+                  >
+                    <option value="">Chọn chi nhánh</option>
+                    {branches
+                      .filter((branch) => branch.is_active)
+                      .map((branch) => (
+                        <option key={branch.id} value={branch.id}>
+                          {branch.code} — {branch.name}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void initializeWarehouseSet()}
+                    disabled={!configured || seeding || loading || !templateBranchId}
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {seeding ? "Đang khởi tạo..." : "Khởi tạo bộ kho mẫu"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openCreate}
+                    disabled={!configured}
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-indigo-600 px-2.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Thêm kho mới
+                  </button>
+                </>
               )}
             </>
           }
