@@ -114,6 +114,12 @@ export function RbacAdminView() {
           .order("email"),
       ]);
 
+      if (brRes.error) throw new Error(`Không tải được chi nhánh: ${brRes.error.message}`);
+      if (rRes.error) throw new Error(`Không tải được vai trò: ${rRes.error.message}`);
+      if (pRes.error) throw new Error(`Không tải được danh sách quyền: ${pRes.error.message}`);
+      if (rpRes.error) throw new Error(`Không tải được ma trận quyền: ${rpRes.error.message}`);
+      if (uRes.error) throw new Error(`Không tải được tài khoản: ${uRes.error.message}`);
+
       const brList = (brRes.data ?? []) as BranchRow[];
       const roleList = (rRes.data ?? []) as RoleRow[];
       const permList = (pRes.data ?? []) as PermissionRow[];
@@ -152,9 +158,16 @@ export function RbacAdminView() {
         setDraftPermCodes(new Set(map[activeRole.id] ?? []));
       }
     } catch (err) {
+      setBranches([]);
+      setRoles([]);
+      setPermissions([]);
+      setUsers([]);
+      setRolePermMap({});
       setNotice({
         type: "err",
-        text: err instanceof Error ? err.message : "Không thể tải dữ liệu phân quyền.",
+        text: err instanceof Error
+          ? `Không thể tải dữ liệu phân quyền: ${err.message}`
+          : "Không thể tải dữ liệu phân quyền từ Supabase.",
       });
     } finally {
       setLoading(false);
@@ -209,6 +222,13 @@ export function RbacAdminView() {
       setNewFullName("");
       setNotice({ type: "ok", text: "Đã tạo tài khoản nhân viên mới thành công." });
       await loadData();
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error
+          ? `Không thể tạo tài khoản: ${err.message}`
+          : "Không thể tạo tài khoản nhân viên.",
+      });
     } finally {
       setSaving(false);
     }
@@ -220,19 +240,25 @@ export function RbacAdminView() {
   ) => {
     if (!canEdit) return;
     setNotice(null);
-    const supabase = createSupabaseBrowserClient();
-    const { error } = await supabase
-      .from("user_profiles")
-      .update(patch)
-      .eq("id", userId);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase
+        .from("user_profiles")
+        .update(patch)
+        .eq("id", userId);
 
-    if (error) {
-      setNotice({ type: "err", text: error.message });
-      return;
+      if (error) throw error;
+      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, ...patch } : u)));
+      setNotice({ type: "ok", text: "Đã cập nhật phân quyền tài khoản." });
+      await refreshAuth();
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error
+          ? `Không thể cập nhật tài khoản: ${err.message}`
+          : "Không thể cập nhật phân quyền tài khoản.",
+      });
     }
-    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, ...patch } : u)));
-    setNotice({ type: "ok", text: "Đã cập nhật phân quyền tài khoản." });
-    await refreshAuth();
   };
 
   const handleSaveRole = async (e: React.FormEvent) => {
@@ -290,6 +316,13 @@ export function RbacAdminView() {
           setDraftPermCodes(new Set());
         }
       }
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error
+          ? `Không thể lưu vai trò: ${err.message}`
+          : "Không thể lưu vai trò.",
+      });
     } finally {
       setSaving(false);
     }
@@ -298,14 +331,20 @@ export function RbacAdminView() {
   const handleDeleteRole = async (role: RoleRow) => {
     if (!canDelete || role.is_system) return;
     setNotice(null);
-    const supabase = createSupabaseBrowserClient();
-    const { error } = await supabase.from("roles").delete().eq("id", role.id);
-    if (error) {
-      setNotice({ type: "err", text: error.message });
-      return;
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase.from("roles").delete().eq("id", role.id);
+      if (error) throw error;
+      setNotice({ type: "ok", text: `Đã xóa vai trò ${role.code}` });
+      await loadData();
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error
+          ? `Không thể xóa vai trò ${role.code}: ${err.message}`
+          : `Không thể xóa vai trò ${role.code}.`,
+      });
     }
-    setNotice({ type: "ok", text: `Đã xóa vai trò ${role.code}` });
-    await loadData();
   };
 
   const handleSaveRolePermissions = async () => {

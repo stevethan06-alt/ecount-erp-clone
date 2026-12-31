@@ -72,31 +72,35 @@ export function BranchesAdminView() {
     setNotice(null);
     setSaving(true);
     try {
+      const normalizedCode = code.trim().toUpperCase();
+      const normalizedName = name.trim();
+      if (!normalizedCode) throw new Error("Mã chi nhánh không được để trống.");
+      if (!normalizedName) throw new Error("Tên chi nhánh không được để trống.");
       const supabase = createSupabaseBrowserClient();
       if (editingId) {
         const { error } = await supabase
           .from("branches")
           .update({
-            code: code.trim().toUpperCase(),
-            name: name.trim(),
+            code: normalizedCode,
+            name: normalizedName,
             tax_code: taxCode.trim() || null,
             address: address.trim() || null,
             phone: phone.trim() || null,
           })
           .eq("id", editingId);
         if (error) throw error;
-        setNotice({ type: "ok", text: `Đã cập nhật chi nhánh ${code.trim().toUpperCase()}.` });
+        setNotice({ type: "ok", text: `Đã cập nhật chi nhánh ${normalizedCode}.` });
       } else {
         const { error } = await supabase.from("branches").insert({
-          code: code.trim().toUpperCase(),
-          name: name.trim(),
+          code: normalizedCode,
+          name: normalizedName,
           tax_code: taxCode.trim() || null,
           address: address.trim() || null,
           phone: phone.trim() || null,
           is_active: true,
         });
         if (error) throw error;
-        setNotice({ type: "ok", text: `Đã thêm chi nhánh ${code.trim().toUpperCase()}.` });
+        setNotice({ type: "ok", text: `Đã thêm chi nhánh ${normalizedCode}.` });
       }
       resetForm();
       await loadRows();
@@ -112,16 +116,27 @@ export function BranchesAdminView() {
 
   const toggleActive = async (row: BranchRow) => {
     if (!canEdit) return;
-    const supabase = createSupabaseBrowserClient();
-    const { error } = await supabase
-      .from("branches")
-      .update({ is_active: !row.is_active })
-      .eq("id", row.id);
-    if (error) {
-      setNotice({ type: "err", text: error.message });
-      return;
+    setNotice(null);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase
+        .from("branches")
+        .update({ is_active: !row.is_active })
+        .eq("id", row.id);
+      if (error) throw error;
+      setNotice({
+        type: "ok",
+        text: `Đã ${row.is_active ? "ngừng" : "kích hoạt"} chi nhánh ${row.code}.`,
+      });
+      await loadRows();
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error
+          ? `Không thể đổi trạng thái chi nhánh: ${err.message}`
+          : "Không thể đổi trạng thái chi nhánh.",
+      });
     }
-    await loadRows();
   };
 
   const columns: ColumnDef<BranchRow, unknown>[] = [

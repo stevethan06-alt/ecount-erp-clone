@@ -30,113 +30,26 @@ import {
 } from "@/components/modules/CommercialDocumentsView";
 import { RbacAdminView } from "@/components/modules/RbacAdminView";
 import { WarehouseManagementView } from "@/components/modules/WarehouseManagementView";
+import {
+  BankAccountsManagementView,
+  ChartOfAccountsManagementView,
+  ItemManagementView,
+  PartnerManagementView,
+} from "@/components/modules/MasterDataLiveViews";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
-  MOCK_ACCOUNTS,
-  MOCK_AUDIT_LOGS,
-  MOCK_BANKS,
-  MOCK_BRANCHES,
   MOCK_INV_DOCS,
-  MOCK_ITEMS,
   MOCK_PARTNER_BALANCES,
-  MOCK_PARTNERS,
   MOCK_STOCK_BALANCE,
   MOCK_WAREHOUSES,
 } from "@/data/mockData";
 import { formatCurrency, formatQty } from "@/lib/format";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type {
-  Account,
-  AuditLogRow,
-  BankAccount,
-  Branch,
   InventoryDocRow,
-  Item,
-  Partner,
   StockBalanceRow,
   TabKey,
 } from "@/types/erp";
-
-const branchColumns: ColumnDef<Branch, unknown>[] = [
-  { accessorKey: "code", header: "Mã CN" },
-  { accessorKey: "name", header: "Tên chi nhánh" },
-  { accessorKey: "taxCode", header: "Mã số thuế" },
-  { accessorKey: "address", header: "Địa chỉ" },
-  {
-    accessorKey: "isActive",
-    header: "Trạng thái",
-    cell: ({ getValue }) => (
-      <StatusBadge status={getValue() ? "ACTIVE" : "INACTIVE"} />
-    ),
-  },
-];
-
-const itemColumns: ColumnDef<Item, unknown>[] = [
-  { accessorKey: "code", header: "Mã hàng" },
-  { accessorKey: "name", header: "Tên hàng hóa" },
-  { accessorKey: "spec", header: "Quy cách" },
-  { accessorKey: "itemType", header: "Loại" },
-  { accessorKey: "unit", header: "ĐVT" },
-  {
-    accessorKey: "purchasePrice",
-    header: "Giá mua chuẩn",
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatCurrency(Number(getValue()))}</span>
-    ),
-  },
-  {
-    accessorKey: "salePrice",
-    header: "Giá bán chuẩn",
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatCurrency(Number(getValue()))}</span>
-    ),
-  },
-  {
-    accessorKey: "vatRate",
-    header: "VAT %",
-    cell: ({ getValue }) => `${Number(getValue())}%`,
-  },
-  { accessorKey: "safetyStock", header: "Tồn an toàn" },
-];
-
-const partnerColumns: ColumnDef<Partner, unknown>[] = [
-  { accessorKey: "code", header: "Mã đối tượng" },
-  { accessorKey: "name", header: "Tên KH / NCC" },
-  { accessorKey: "partnerType", header: "Loại" },
-  { accessorKey: "taxCode", header: "MST" },
-  { accessorKey: "phone", header: "Điện thoại" },
-  { accessorKey: "contactPerson", header: "Liên hệ" },
-  { accessorKey: "paymentTermDays", header: "Hạn TT (ngày)" },
-  {
-    accessorKey: "creditLimit",
-    header: "Hạn mức nợ",
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatCurrency(Number(getValue()))}</span>
-    ),
-  },
-];
-
-const accountColumns: ColumnDef<Account, unknown>[] = [
-  { accessorKey: "code", header: "Số TK" },
-  { accessorKey: "name", header: "Tên tài khoản" },
-  { accessorKey: "group", header: "Nhóm" },
-  { accessorKey: "normalSide", header: "Bên dư chuẩn" },
-  {
-    accessorKey: "trackPartner",
-    header: "Theo dõi công nợ",
-    cell: ({ getValue }) => (getValue() ? "Có" : "Không"),
-  },
-];
-
-const bankColumns: ColumnDef<BankAccount, unknown>[] = [
-  { accessorKey: "code", header: "Mã quỹ/NH" },
-  { accessorKey: "name", header: "Tên quỹ / Tài khoản" },
-  { accessorKey: "accountType", header: "Loại" },
-  { accessorKey: "bankName", header: "Ngân hàng" },
-  { accessorKey: "accountNumber", header: "Số tài khoản" },
-  { accessorKey: "glAccountCode", header: "TK Kế toán" },
-  { accessorKey: "currency", header: "Tiền tệ" },
-];
 
 const stockColumns: ColumnDef<StockBalanceRow, unknown>[] = [
   { accessorKey: "warehouseCode", header: "Mã kho" },
@@ -192,16 +105,6 @@ const invDocColumns: ColumnDef<InventoryDocRow, unknown>[] = [
     cell: ({ getValue }) => <StatusBadge status={String(getValue())} />,
   },
   { accessorKey: "note", header: "Ghi chú" },
-];
-
-const auditColumns: ColumnDef<AuditLogRow, unknown>[] = [
-  { accessorKey: "id", header: "ID" },
-  { accessorKey: "createdAt", header: "Thời gian" },
-  { accessorKey: "actor", header: "Người thao tác" },
-  { accessorKey: "action", header: "Hành động" },
-  { accessorKey: "entityType", header: "Bảng" },
-  { accessorKey: "entityCode", header: "Mã đối tượng" },
-  { accessorKey: "detail", header: "Chi tiết" },
 ];
 
 function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
@@ -479,49 +382,15 @@ export function ModuleView({
       return <AuditLogLiveView />;
 
     case "md-items":
-      return (
-        <ErpDataTable
-          title="2.1 Danh mục Hàng hóa / Vật tư / Thành phẩm"
-          subtitle="Không lưu cột tồn kho tĩnh tại đây — tồn kho tính động từ stock_ledger"
-          data={MOCK_ITEMS}
-          columns={itemColumns}
-          exportFileName="danh-muc-hang-hoa"
-          canExport={hasPermission("master.export")}
-        />
-      );
+      return <ItemManagementView />;
     case "md-warehouses":
       return <WarehouseManagementView />;
     case "md-partners":
-      return (
-        <ErpDataTable
-          title="2.3 Danh mục Khách hàng / Nhà cung cấp"
-          subtitle="Không lưu cột công nợ tĩnh — công nợ tính động từ journal_lines"
-          data={MOCK_PARTNERS}
-          columns={partnerColumns}
-          exportFileName="khach-hang-ncc"
-          canExport={hasPermission("master.export")}
-        />
-      );
+      return <PartnerManagementView />;
     case "md-coa":
-      return (
-        <ErpDataTable
-          title="2.4 Hệ thống tài khoản kế toán"
-          data={MOCK_ACCOUNTS}
-          columns={accountColumns}
-          exportFileName="he-thong-tai-khoan"
-          canExport={hasPermission("master.export")}
-        />
-      );
+      return <ChartOfAccountsManagementView />;
     case "md-banks":
-      return (
-        <ErpDataTable
-          title="2.5 Quỹ tiền mặt / Tài khoản ngân hàng"
-          data={MOCK_BANKS}
-          columns={bankColumns}
-          exportFileName="quy-ngan-hang"
-          canExport={hasPermission("master.export")}
-        />
-      );
+      return <BankAccountsManagementView />;
 
     case "inv-slip-new":
       return (

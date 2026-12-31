@@ -131,11 +131,19 @@ export function WarehouseManagementView() {
     setSaving(true);
     setNotice(null);
     try {
+      const normalizedCode = code.trim().toUpperCase();
+      const normalizedName = name.trim();
+      const normalizedBranchId = branchId.trim();
+      if (!normalizedCode) throw new Error("Mã kho không được để trống.");
+      if (!normalizedName) throw new Error("Tên kho không được để trống.");
+      if (!normalizedBranchId || !branches.some((branch) => branch.id === normalizedBranchId)) {
+        throw new Error("Vui lòng chọn chi nhánh hợp lệ.");
+      }
       const supabase = createSupabaseBrowserClient();
       const values = {
-        code: code.trim().toUpperCase(),
-        name: name.trim(),
-        branch_id: branchId,
+        code: normalizedCode,
+        name: normalizedName,
+        branch_id: normalizedBranchId,
         wh_type: warehouseType,
       };
       const result = editingId
