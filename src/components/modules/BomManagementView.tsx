@@ -331,7 +331,7 @@ export function BomManagementView() {
     );
     if (
       !normalizedCode ||
-      !finishedItemId ||
+      !finishedProducts.some((item) => item.id === finishedItemId) ||
       !version.trim() ||
       !Number.isFinite(output) ||
       output <= 0
@@ -346,10 +346,15 @@ export function BomManagementView() {
       setNotice({ type: "err", text: "BOM cần ít nhất một dòng nguyên vật liệu." });
       return;
     }
-    if (completedLines.some((line) => !line.materialItemId)) {
+    if (
+      completedLines.some(
+        (line) =>
+          !materialProducts.some((item) => item.id === line.materialItemId)
+      )
+    ) {
       setNotice({
         type: "err",
-        text: "Hãy chọn mã NVL từ danh sách gợi ý cho tất cả dòng đã nhập.",
+        text: "Hãy chọn một NVL đang hoạt động từ danh sách gợi ý cho tất cả dòng đã nhập.",
       });
       return;
     }
@@ -403,7 +408,7 @@ export function BomManagementView() {
     try {
       const supabase = createSupabaseBrowserClient();
       if (editingId) {
-        const { error } = await supabase
+        const { data: updatedBom, error } = await supabase
           .from("boms")
           .update({
             code: normalizedCode,
@@ -413,8 +418,13 @@ export function BomManagementView() {
             output_qty: output,
             is_active: false,
           })
-          .eq("id", editingId);
+          .eq("id", editingId)
+          .select("id")
+          .maybeSingle();
         if (error) throw error;
+        if (!updatedBom) {
+          throw new Error("Không tìm thấy BOM để cập nhật hoặc bạn không có quyền sửa.");
+        }
 
         const existingLines = bomLines[editingId] ?? [];
         let nextLineNo =
@@ -431,11 +441,18 @@ export function BomManagementView() {
         }));
         for (const [index, line] of completedLines.entries()) {
           if (!line.id) continue;
-          const { error: lineError } = await supabase
+          const { data: updatedLine, error: lineError } = await supabase
             .from("bom_lines")
             .update({ ...linePayload[index], bom_id: editingId })
-            .eq("id", line.id);
+            .eq("id", line.id)
+            .select("id")
+            .maybeSingle();
           if (lineError) throw lineError;
+          if (!updatedLine) {
+            throw new Error(
+              `Không tìm thấy dòng định mức ${line.lineNo ?? index + 1} để cập nhật.`
+            );
+          }
         }
 
         const newLinePayload = completedLines
@@ -456,11 +473,15 @@ export function BomManagementView() {
           )
           .map((line) => line.id);
         if (removedIds.length) {
-          const { error: lineError } = await supabase
+          const { data: deletedLines, error: lineError } = await supabase
             .from("bom_lines")
             .delete()
-            .in("id", removedIds);
+            .in("id", removedIds)
+            .select("id");
           if (lineError) throw lineError;
+          if ((deletedLines ?? []).length !== removedIds.length) {
+            throw new Error("Không xóa được đầy đủ các dòng định mức đã chọn.");
+          }
         }
       } else {
         const linePayload = completedLines.map((line, index) => ({
@@ -490,13 +511,17 @@ export function BomManagementView() {
             linePayload.map((line) => ({ ...line, bom_id: data.id }))
           );
         if (lineError) {
-          const { error: cleanupError } = await supabase
+          const { data: deletedBom, error: cleanupError } = await supabase
             .from("boms")
             .delete()
-            .eq("id", data.id);
-          if (cleanupError) {
+            .eq("id", data.id)
+            .select("id")
+            .maybeSingle();
+          if (cleanupError || !deletedBom) {
             throw new Error(
-              `${lineError.message} Việc hoàn tác BOM mới cũng thất bại: ${cleanupError.message}`
+              `${lineError.message} Không thể xác nhận việc hoàn tác BOM mới${
+                cleanupError ? `: ${cleanupError.message}` : "."
+              }`
             );
           }
           throw lineError;
@@ -527,8 +552,16 @@ export function BomManagementView() {
     setNotice(null);
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase.from("boms").delete().eq("id", bom.id);
+      const { data, error } = await supabase
+        .from("boms")
+        .delete()
+        .eq("id", bom.id)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) {
+        throw new Error("Không tìm thấy BOM để xóa hoặc bạn không có quyền xóa.");
+      }
       setNotice({ type: "ok", text: `Đã xóa BOM ${bom.code}.` });
       if (editingId === bom.id) resetForm();
       await loadData();
@@ -545,11 +578,16 @@ export function BomManagementView() {
     setNotice(null);
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("boms")
         .update({ is_active: true })
-        .eq("id", bom.id);
+        .eq("id", bom.id)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) {
+        throw new Error("Không tìm thấy BOM để kích hoạt hoặc bạn không có quyền duyệt.");
+      }
       setNotice({
         type: "ok",
         text: `Đã duyệt và kích hoạt BOM ${bom.code}.`,

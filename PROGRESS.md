@@ -16,7 +16,8 @@ Cập nhật lần cuối: 2026-12-31
   - `1.3 Audit Log` (`AuditLogLiveView.tsx`): đọc trực tiếp từ `public.audit_logs`
 - [x] Áp dụng kiểm tra quyền thật trên UI (Sidebar, Tab guard, nút Xuất Excel, Thêm/Sửa/Xóa/Lưu nháp/Duyệt) & bật RLS chuẩn trên Supabase (`app_private.has_permission`)
 - [x] Tạo tài khoản Admin mặc định để kiểm thử (`admin@ecount.local`)
-- [x] Hoàn thiện giao diện và luồng CRUD Lệnh sản xuất 3.5; thêm migration `0008_production_orders.sql` với bảng dòng NVL snapshot và RPC giao dịch. Migration cần được áp dụng lên Supabase trước khi sử dụng.
+- [x] Hoàn thiện 3.5 Lệnh sản xuất trên Supabase: lưu/sửa NVL snapshot qua `save_production_order`, duyệt/hủy qua RPC giao dịch; client chỉ SELECT `production_order_lines`. Migration `0008_production_orders.sql` cần được áp dụng lên Supabase trước khi sử dụng.
+- [x] Kết nối 3.4 BOM với `boms`/`bom_lines`; validate thành phẩm, vật tư và số lượng, kiểm tra kết quả ghi trước khi báo thành công. Không sửa schema/migration.
 - [x] Hoàn thiện giao diện và luồng chứng từ thương mại 4.1–4.4 trên Supabase; migration `0009_commercial_documents.sql` thêm RPC giao dịch và siết RLS, cần được áp dụng trước khi sử dụng.
 - [x] Hoàn thiện Phân hệ 5: form bút toán/Thu Chi, nhật ký chung, duyệt/hủy đảo bút toán, công nợ và báo cáo đọc từ Supabase; migration `0010_accounting_transactions.sql` bổ sung RPC lưu cân bằng, siết RLS theo quyền/chi nhánh và sửa view số dư, cần được áp dụng trước khi sử dụng.
 - [x] Kết nối các màn hình kho 3.1–3.3 với Supabase: lưu nháp vào `inventory_documents`/`inventory_document_lines`, duyệt/hủy qua RPC hiện có và đọc tồn kho từ `v_stock_balance`; không ghi trực tiếp vào `stock_ledger`, không sửa schema/migration.
@@ -31,13 +32,14 @@ Cập nhật lần cuối: 2026-12-31
 | 0 | Core Shell & Database Schema | `DONE` | Schema `0001`–`0007` đã chạy trên Supabase `ecount-erp`; migrations cục bộ `0008`–`0011` cần được áp dụng |
 | 1 | Hệ thống & Phân quyền (RBAC, Audit Log, Chi nhánh) | `LIVE` | 100% Supabase thật (Chi nhánh, Tài khoản/RBAC, Audit Log, RLS, `/login`, middleware) |
 | 2 | Danh mục nền (Hàng hóa, Kho, KH/NCC, TK Kế toán, Quỹ/NH) | `LIVE` | 2.1–2.5 đã nối UI CRUD/đọc dữ liệu Supabase theo quyền `master.*` |
-| 3 | Kho & Sản xuất (Phiếu kho, BOM, Lệnh SX) | `IN PROGRESS` | 3.1–3.3 đọc/ghi Supabase; DRAFT lưu vào `inventory_documents`/`inventory_document_lines`, duyệt/hủy gọi RPC ghi/đảo `stock_ledger`, tồn kho đọc `v_stock_balance`. 3.4 BOM và 3.5 Production Orders đã nối Supabase; cần áp dụng migration `0008` cho 3.5 |
+| 3 | Kho & Sản xuất (Phiếu kho, BOM, Lệnh SX) | `IN PROGRESS` | 3.1–3.3 đọc/ghi Supabase. 3.4 BOM dùng `boms`/`bom_lines`; 3.5 dùng `save_production_order`, `approve_production_order`, `cancel_production_order`, client chỉ đọc `production_order_lines`. Cần áp dụng migration `0008` cho 3.5 |
 | 4 | Mua hàng & Bán hàng (Báo giá → PO/SO → Giao/Nhận → HĐ → Trả) | `IN PROGRESS` | 4.1–4.4 đã nối CRUD Supabase, kế thừa qua `document_links`, duyệt giao/nhận ghi `stock_ledger` và hủy tạo đảo; cần áp dụng migration `0009` |
 | 5 | Kế toán kép & Công nợ (Thu/Chi, Nợ/Có, TSCĐ, Báo cáo) | `IN PROGRESS` | Form Thu/Chi và bút toán kép lưu nháp qua RPC; nhật ký chung có lọc, duyệt/hủy tạo bút toán đảo; công nợ và số dư đọc từ views. Cần áp dụng migration `0010_accounting_transactions.sql`; quản lý TSCĐ vẫn scaffold |
 | 6 | Nhân sự & Tiền lương | `OUT OF SCOPE` | Đã gỡ menu, tab, RBAC UI và scaffold frontend; các bảng hiện hữu `employees`, `attendances`, `leave_requests`, `payrolls`, `payroll_lines` được giữ nguyên, không drop |
 | 7 | Groupware & Phê duyệt | `PARTIAL` | Luồng phê duyệt nội bộ nối Supabase thật; migration `0011_internal_approvals.sql` cần áp dụng. Bảng tin và lịch vẫn scaffold |
 
 ## Nhật ký thay đổi
+- **2026-12-31:** Hoàn thiện 3.4–3.5 trên Supabase Live theo bảng/RPC hiện có. BOM kiểm tra thành phẩm/vật tư hoạt động, định mức dương và xác nhận bản ghi thực sự được cập nhật/xóa/kích hoạt; lệnh sản xuất kiểm tra BOM, hàng hóa, kho và dòng NVL, mọi ghi `production_order_lines` chỉ qua RPC. Không sửa migration; `npx tsc --noEmit` và `npm run build` thành công.
 - **2026-12-31:** Chuyển 3.1–3.3 khỏi mock sang Supabase Live. Form lưới tải kho/hàng hóa thật, lưu DRAFT vào `inventory_documents` và `inventory_document_lines`, chỉ báo thành công sau khi ghi xong; duyệt/hủy dùng `approve_inventory_document`/`cancel_inventory_document`, tồn kho đọc view `v_stock_balance`. Không gọi UPDATE/DELETE lên `stock_ledger`, không sửa migration/schema. `npx tsc --noEmit` và `npm run build` thành công.
 - **2026-12-31:** Chuyển màn hình 2.2 Danh mục Kho sang Supabase Live: đọc `warehouses` kèm quan hệ `branches`, thêm modal tạo/sửa và bật-tắt trạng thái qua quyền `master.*`, tải lại dữ liệu sau ghi. Xác nhận migration hiện có policy SELECT/INSERT/UPDATE cho `warehouses`; không sửa schema/migration.
 - **2026-12-30 (Lần 1):** Khởi tạo dự án `ecount-erp-clone`, `AGENTS.md`, `PROGRESS.md`, migrations `0001`–`0006` + `seed.sql`, UI shell ECOUNT.

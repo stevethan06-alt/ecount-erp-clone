@@ -346,34 +346,67 @@ export function ProductionOrderManagementView() {
 
     const quantity = Number(plannedQty);
     const selectedBom = boms.find((bom) => bom.id === bomId);
+    const sourceWarehouse = eligibleWarehouses.find(
+      (warehouse) => warehouse.id === sourceWarehouseId
+    );
+    const targetWarehouse = eligibleWarehouses.find(
+      (warehouse) => warehouse.id === targetWarehouseId
+    );
     if (
       !orderNo.trim() ||
+      orderNo.trim().length > 40 ||
       !selectedBom ||
       !selectedBom.is_active ||
-      !finishedItemId ||
+      selectedBom.finished_item_id !== finishedItemId ||
+      !eligibleFinishedItems.some((item) => item.id === finishedItemId) ||
       !Number.isFinite(quantity) ||
       quantity <= 0 ||
-      !sourceWarehouseId ||
-      !targetWarehouseId ||
+      !sourceWarehouse ||
+      !targetWarehouse ||
       !orderDate
     ) {
       setNotice({
         type: "err",
-        text: "Vui lòng nhập mã lệnh, BOM ACTIVE, số lượng, hai kho và ngày kế hoạch hợp lệ.",
+        text: "Vui lòng nhập mã lệnh hợp lệ, chọn thành phẩm và BOM ACTIVE tương ứng, số lượng lớn hơn 0, hai kho đang hoạt động và ngày kế hoạch.",
       });
       return;
     }
+
+    const selectedBomLines = bomLines[bomId] ?? [];
+    const lineIds = new Set(lines.map((line) => line.bomLineId));
     if (
       lines.length === 0 ||
-      lines.some(
-        (line) =>
+      lines.length !== selectedBomLines.length ||
+      lineIds.size !== lines.length ||
+      lines.some((line) => {
+        const bomLine = selectedBomLines.find(
+          (candidate) => candidate.id === line.bomLineId
+        );
+        const material = items.find(
+          (item) =>
+            item.id === line.materialItemId &&
+            item.is_active &&
+            ["RAW_MATERIAL", "SEMI_FINISHED", "GOODS"].includes(item.item_type)
+        );
+        return (
+          !bomLine ||
+          !material ||
+          bomLine.material_item_id !== line.materialItemId ||
+          Number(bomLine.qty_required) !== line.qtyPerOutput ||
+          Number(bomLine.scrap_rate) !== line.scrapRate ||
+          !Number.isFinite(line.qtyPerOutput) ||
+          line.qtyPerOutput <= 0 ||
+          !Number.isFinite(line.scrapRate) ||
+          line.scrapRate < 0 ||
+          line.scrapRate > 100 ||
           !Number.isFinite(Number(line.requiredQty)) ||
           Number(line.requiredQty) <= 0
-      )
+        );
+      })
     ) {
       setNotice({
         type: "err",
-        text: "Định mức NVL cần ít nhất một dòng và số lượng thực tế phải lớn hơn 0.",
+        text: "Danh sách NVL phải khớp BOM đang chọn, dùng vật tư đang hoạt động và có định mức/số lượng lớn hơn 0.",
       });
       return;
     }
@@ -460,12 +493,17 @@ export function ProductionOrderManagementView() {
     setNotice(null);
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("production_orders")
         .delete()
         .eq("id", order.id)
-        .eq("status", "DRAFT");
+        .eq("status", "DRAFT")
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) {
+        throw new Error("Không tìm thấy lệnh DRAFT để xóa hoặc bạn không có quyền xóa.");
+      }
       setNotice({ type: "ok", text: `Đã xóa lệnh DRAFT ${order.order_no}.` });
       if (editingId === order.id) resetForm();
       await loadData();
