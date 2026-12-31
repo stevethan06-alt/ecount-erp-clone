@@ -39,7 +39,6 @@ import {
   PartnerManagementView,
 } from "@/components/modules/MasterDataLiveViews";
 import {
-  MOCK_PARTNER_BALANCES,
   MOCK_STOCK_BALANCE,
 } from "@/data/mockData";
 import { formatCurrency } from "@/lib/format";
@@ -49,8 +48,15 @@ import type { TabKey } from "@/types/erp";
 function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
   const { configured, hasPermission, profile } = useAuth();
   const canViewApprovals = hasPermission("groupware.view");
+  const canViewAccounting = hasPermission("accounting.view");
   const [pendingApprovals, setPendingApprovals] = React.useState<number | null>(null);
   const [approvalCountError, setApprovalCountError] = React.useState<string | null>(null);
+  const [partnerBalances, setPartnerBalances] = React.useState<
+    { net_balance: number | null }[] | null
+  >(null);
+  const [partnerBalanceError, setPartnerBalanceError] = React.useState<string | null>(
+    null
+  );
 
   React.useEffect(() => {
     if (!configured || !canViewApprovals) {
@@ -80,15 +86,46 @@ function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
     };
   }, [configured, canViewApprovals, profile?.branchId, profile?.roleCode]);
 
+  React.useEffect(() => {
+    if (!configured || !canViewAccounting) {
+      setPartnerBalances(null);
+      setPartnerBalanceError(null);
+      return;
+    }
+    if (!profile?.branchId) {
+      setPartnerBalances(null);
+      setPartnerBalanceError("Tài khoản chưa được gán chi nhánh.");
+      return;
+    }
+
+    let active = true;
+    void createSupabaseBrowserClient()
+      .from("v_partner_balances")
+      .select("net_balance")
+      .eq("branch_id", profile.branchId)
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setPartnerBalances(null);
+          setPartnerBalanceError(`Không tải được số dư công nợ: ${error.message}`);
+          return;
+        }
+        setPartnerBalances(data ?? []);
+        setPartnerBalanceError(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [configured, canViewAccounting, profile?.branchId]);
+
   const totalStockValue = MOCK_STOCK_BALANCE.reduce((s, r) => s + r.stockValue, 0);
-  const totalReceivable = MOCK_PARTNER_BALANCES.filter((p) => p.netBalance > 0).reduce(
-    (s, r) => s + r.netBalance,
-    0
-  );
-  const totalPayable = MOCK_PARTNER_BALANCES.filter((p) => p.netBalance < 0).reduce(
-    (s, r) => s + Math.abs(r.netBalance),
-    0
-  );
+  const totalReceivable = (partnerBalances ?? [])
+    .filter((partner) => Number(partner.net_balance) > 0)
+    .reduce((sum, partner) => sum + Number(partner.net_balance), 0);
+  const totalPayable = (partnerBalances ?? [])
+    .filter((partner) => Number(partner.net_balance) < 0)
+    .reduce((sum, partner) => sum + Math.abs(Number(partner.net_balance)), 0);
   return (
     <div className="min-w-0 space-y-3 overflow-y-auto p-1">
       {/* Banner KPI */}
@@ -114,8 +151,11 @@ function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
             Phải thu khách hàng (TK 131)
           </div>
           <div className="mt-1 text-lg font-semibold tabular-nums text-emerald-700">
-            {formatCurrency(totalReceivable)} đ
+            {partnerBalances === null ? "—" : `${formatCurrency(totalReceivable)} đ`}
           </div>
+          {partnerBalanceError && (
+            <p className="mt-1 text-[10px] text-rose-600">{partnerBalanceError}</p>
+          )}
           <button
             type="button"
             onClick={() => onOpenTab("acc-debts")}
@@ -130,7 +170,7 @@ function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
             Phải trả nhà cung cấp (TK 331)
           </div>
           <div className="mt-1 text-lg font-semibold tabular-nums text-rose-700">
-            {formatCurrency(totalPayable)} đ
+            {partnerBalances === null ? "—" : `${formatCurrency(totalPayable)} đ`}
           </div>
           <button
             type="button"

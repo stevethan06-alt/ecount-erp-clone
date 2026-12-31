@@ -85,6 +85,7 @@ export function JournalEntryForm({
   const canCreate = hasPermission("accounting.create");
   const canEdit = hasPermission("accounting.edit");
   const isReadOnly = status !== "DRAFT" || (entryId ? !canEdit : !canCreate);
+  const maxJournalAmount = 10 ** 16;
 
   const totals = useMemo(
     () =>
@@ -99,8 +100,13 @@ export function JournalEntryForm({
   );
   const isBalanced =
     totals.debit > 0 &&
+    Number.isFinite(totals.debit) &&
+    Number.isFinite(totals.credit) &&
+    totals.debit < maxJournalAmount &&
+    totals.credit < maxJournalAmount &&
     Math.round(totals.debit * 100) === Math.round(totals.credit * 100);
   const difference = totals.debit - totals.credit;
+  const messageSucceeded = message?.startsWith("Đã lưu bút toán") ?? false;
 
   useEffect(() => {
     let active = true;
@@ -218,11 +224,88 @@ export function JournalEntryForm({
 
   const saveDraft = async () => {
     if (!supabase || isReadOnly) return;
-    if (!entryNo.trim() || !entryDate || !description.trim()) {
-      setMessage("Nhập số bút toán, ngày hạch toán và diễn giải.");
+    if (
+      !entryNo.trim() ||
+      entryNo.trim().length > 40 ||
+      !entryDate ||
+      Number.isNaN(Date.parse(entryDate)) ||
+      !description.trim()
+    ) {
+      setMessage("Nhập số bút toán (tối đa 40 ký tự), ngày hạch toán hợp lệ và diễn giải.");
       return;
     }
-    if (lines.length < 2 || !isBalanced) {
+    if (lines.length < 2) {
+      setMessage("Bút toán cần ít nhất hai dòng Nợ/Có.");
+      return;
+    }
+
+    const invalidLineIndex = lines.findIndex((line) => {
+      const account = accounts.find(
+        (candidate) =>
+          candidate.code === line.accountCode &&
+          candidate.is_active &&
+          candidate.is_detail
+      );
+      const partner = line.partnerId
+        ? partners.find(
+            (candidate) => candidate.id === line.partnerId && candidate.is_active
+          )
+        : null;
+      const bankAccount = line.bankAccountId
+        ? bankAccounts.find(
+            (candidate) =>
+              candidate.id === line.bankAccountId && candidate.is_active
+          )
+        : null;
+      const debit = Number(line.debit);
+      const credit = Number(line.credit);
+      const validAmount = (value: string, amount: number) =>
+        value.trim() !== "" &&
+        Number.isFinite(amount) &&
+        amount >= 0 &&
+        amount < maxJournalAmount &&
+        /^\d+(?:\.\d{1,2})?$/.test(value.trim());
+
+      return (
+        !account ||
+        !validAmount(line.debit, debit) ||
+        !validAmount(line.credit, credit) ||
+        !((debit > 0 && credit === 0) || (credit > 0 && debit === 0)) ||
+        (account.track_partner && !partner) ||
+        (line.partnerId && !partner) ||
+        (line.bankAccountId &&
+          (!bankAccount || bankAccount.gl_account_code !== account.code)) ||
+        (bankAccount &&
+          ((entryType === "RECEIPT" || entryType === "BANK_IN")
+            ? debit <= 0
+            : (entryType === "PAYMENT" || entryType === "BANK_OUT") &&
+              credit <= 0))
+      );
+    });
+    if (invalidLineIndex >= 0) {
+      setMessage(
+        `Dòng ${invalidLineIndex + 1}: chọn tài khoản hợp lệ; số tiền phải không âm, tối đa 2 chữ số thập phân và chỉ nhập một bên Nợ/Có lớn hơn 0. Kiểm tra thêm đối tượng công nợ và quỹ/ngân hàng.`
+      );
+      return;
+    }
+    if (
+      !Number.isFinite(totals.debit) ||
+      !Number.isFinite(totals.credit) ||
+      totals.debit >= maxJournalAmount ||
+      totals.credit >= maxJournalAmount
+    ) {
+      setMessage("Tổng Nợ/Có vượt giới hạn số tiền của chứng từ; vui lòng kiểm tra các dòng.");
+      return;
+    }
+
+    if (
+      ["RECEIPT", "PAYMENT", "BANK_IN", "BANK_OUT"].includes(entryType) &&
+      !lines.some((line) => Boolean(line.bankAccountId))
+    ) {
+      setMessage("Phiếu Thu/Chi và Báo Có/Nợ cần gắn ít nhất một quỹ hoặc tài khoản ngân hàng.");
+      return;
+    }
+    if (!isBalanced) {
       setMessage(
         `Bút toán cần ít nhất hai dòng và phải cân bằng. Chênh lệch hiện tại: ${formatCurrency(difference)} đ.`
       );
@@ -231,30 +314,37 @@ export function JournalEntryForm({
 
     setSaving(true);
     setMessage(null);
-    const { data, error } = await supabase.rpc("save_journal_entry", {
-      p_entry_id: entryId,
-      p_entry_no: entryNo.trim(),
-      p_entry_date: entryDate,
-      p_entry_type: entryType,
-      p_description: description.trim(),
-      p_lines: lines.map((line) => ({
-        account_code: line.accountCode,
-        partner_id: line.partnerId || null,
-        bank_account_id: line.bankAccountId || null,
-        debit: Number(line.debit) || 0,
-        credit: Number(line.credit) || 0,
-        description: line.description.trim() || null,
-      })),
-    });
-    setSaving(false);
-    if (error) {
-      setMessage(`Không lưu được bút toán: ${error.message}`);
-      return;
+    try {
+      const { data, error } = await supabase.rpc("save_journal_entry", {
+        p_entry_id: entryId,
+        p_entry_no: entryNo.trim(),
+        p_entry_date: entryDate,
+        p_entry_type: entryType,
+        p_description: description.trim(),
+        p_lines: lines.map((line) => ({
+          account_code: line.accountCode,
+          partner_id: line.partnerId || null,
+          bank_account_id: line.bankAccountId || null,
+          debit: Number(line.debit),
+          credit: Number(line.credit),
+          description: line.description.trim() || null,
+        })),
+      });
+      if (error) throw error;
+      if (!data) throw new Error("RPC lưu bút toán không trả về mã bút toán đã ghi.");
+      setEntryId(data);
+      setStatus("DRAFT");
+      setMessage("Đã lưu bút toán DRAFT. Bút toán chưa được ghi sổ.");
+      onSaved?.();
+    } catch (error) {
+      setMessage(
+        `Không lưu được bút toán: ${
+          error instanceof Error ? error.message : "Lỗi Supabase không xác định."
+        }`
+      );
+    } finally {
+      setSaving(false);
     }
-    setEntryId(data);
-    setStatus("DRAFT");
-    setMessage("Đã lưu bút toán DRAFT. Bút toán chưa được ghi sổ.");
-    onSaved?.();
   };
 
   if (loading) {
@@ -373,7 +463,14 @@ export function JournalEntryForm({
         </div>
 
         {message && (
-          <div className="mt-2 rounded border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs text-blue-800">
+          <div
+            role={messageSucceeded ? "status" : "alert"}
+            className={`mt-2 rounded border px-2.5 py-1.5 text-xs ${
+              messageSucceeded
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+          >
             {message}
           </div>
         )}
