@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CheckCircle2, Plus, Save, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthContext";
 import {
@@ -61,6 +62,13 @@ interface PendingDraft {
   id: string;
   docNo: string;
   linesSaved: boolean;
+}
+
+interface SuggestionPosition {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
 }
 
 const DOC_TYPES: { value: InventoryDocType; label: string }[] = [
@@ -126,9 +134,9 @@ function createDocNo(prefix: string) {
   return `${prefix}-${localDate().replaceAll("-", "")}-${Date.now()}`;
 }
 
-function blankLine(seq: number): DraftLine {
+function blankLine(): DraftLine {
   return {
-    id: `${Date.now()}-${seq}-${Math.random().toString(36).slice(2)}`,
+    id: crypto.randomUUID(),
     itemId: null,
     itemCode: "",
     itemName: "",
@@ -185,13 +193,17 @@ export function ErpEntryGrid({
     null
   );
   const [lines, setLines] = useState<DraftLine[]>([
-    blankLine(1),
-    blankLine(2),
-    blankLine(3),
+    blankLine(),
+    blankLine(),
+    blankLine(),
   ]);
-  const [activeSuggestRow, setActiveSuggestRow] = useState<number | null>(null);
+  const [activeRowId, setActiveRowId] = useState<string | null>(null);
+  const [itemSearchByRowId, setItemSearchByRowId] = useState<Record<string, string>>({});
+  const [suggestionPosition, setSuggestionPosition] =
+    useState<SuggestionPosition | null>(null);
   const [pendingDraft, setPendingDraft] = useState<PendingDraft | null>(null);
   const cellRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const itemInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const { configured, profile, isAdmin } = useAuth();
 
   useEffect(() => {
@@ -289,7 +301,7 @@ export function ErpEntryGrid({
       return;
     }
     const prefilledLines: DraftLine[] = [];
-    for (const [index, transferLine] of transferPrefill.lines.entries()) {
+    for (const transferLine of transferPrefill.lines) {
       const item = items.find((candidate) => candidate.id === transferLine.item_id);
       if (!item) {
         setStatusError(true);
@@ -300,7 +312,7 @@ export function ErpEntryGrid({
         return;
       }
       prefilledLines.push({
-        ...blankLine(index + 1),
+        ...blankLine(),
         itemId: item.id,
         itemCode: item.code,
         itemName: item.name,
@@ -341,6 +353,66 @@ export function ErpEntryGrid({
       )
     : [];
 
+  const activeLine = lines.find((line) => line.id === activeRowId) ?? null;
+  const activeQuery = activeLine
+    ? (itemSearchByRowId[activeLine.id] ?? activeLine.itemCode).trim().toLowerCase()
+    : "";
+  const activeSuggestions = activeLine
+    ? items.filter(
+        (item) =>
+          !activeQuery ||
+          item.code.toLowerCase().includes(activeQuery) ||
+          item.name.toLowerCase().includes(activeQuery)
+      )
+    : [];
+
+  useEffect(() => {
+    if (!activeRowId) {
+      setSuggestionPosition(null);
+      return;
+    }
+
+    const updatePosition = () => {
+      const input = itemInputRefs.current[activeRowId];
+      if (!input) {
+        setSuggestionPosition(null);
+        return;
+      }
+
+      const rect = input.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        setSuggestionPosition(null);
+        return;
+      }
+
+      const gap = 8;
+      const width = Math.min(Math.max(rect.width, 320), window.innerWidth - gap * 2);
+      const left = Math.min(
+        Math.max(rect.left, gap),
+        Math.max(gap, window.innerWidth - width - gap)
+      );
+      const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - gap);
+      const spaceAbove = Math.max(0, rect.top - gap);
+      const placeAbove = spaceBelow < 224 && spaceAbove > spaceBelow;
+      const maxHeight = Math.min(224, placeAbove ? spaceAbove : spaceBelow);
+
+      setSuggestionPosition({
+        top: placeAbove ? rect.top - maxHeight : rect.bottom,
+        left,
+        width,
+        maxHeight,
+      });
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [activeRowId]);
+
   const focusCell = (row: number, col: EditableCol) => {
     requestAnimationFrame(() => {
       const target = cellRefs.current[`${row}:${col}`];
@@ -357,13 +429,22 @@ export function ErpEntryGrid({
 
   const addLine = () => {
     if (pendingDraft?.linesSaved) return;
-    setLines((current) => [...current, blankLine(current.length + 1)]);
+    setLines((current) => [...current, blankLine()]);
   };
 
   const removeLine = (index: number) => {
     if (pendingDraft?.linesSaved) return;
+    const removedRowId = lines[index]?.id;
+    if (removedRowId) {
+      setItemSearchByRowId((current) => {
+        const next = { ...current };
+        delete next[removedRowId];
+        return next;
+      });
+      setActiveRowId((current) => (current === removedRowId ? null : current));
+    }
     setLines((current) => {
-      if (current.length === 1) return [blankLine(1)];
+      if (current.length === 1) return [blankLine()];
       return current.filter((_, lineIndex) => lineIndex !== index);
     });
   };
@@ -375,7 +456,9 @@ export function ErpEntryGrid({
     );
   };
 
-  const applyItem = (rowIndex: number, item: ItemRow) => {
+  const applyItem = (rowId: string, item: ItemRow) => {
+    const rowIndex = lines.findIndex((line) => line.id === rowId);
+    if (rowIndex < 0) return;
     updateLine(rowIndex, {
       itemId: item.id,
       itemCode: item.code,
@@ -383,7 +466,8 @@ export function ErpEntryGrid({
       unit: item.unit,
       unitCost: item.standard_purchase_price,
     });
-    setActiveSuggestRow(null);
+    setItemSearchByRowId((current) => ({ ...current, [rowId]: item.code }));
+    setActiveRowId(null);
     focusCell(rowIndex, "qty");
   };
 
@@ -429,8 +513,9 @@ export function ErpEntryGrid({
     setDocNote("");
     setTargetWarehouseId("");
     setSelectedTransferPreset(null);
-    setLines([blankLine(1), blankLine(2), blankLine(3)]);
-    setActiveSuggestRow(null);
+    setLines([blankLine(), blankLine(), blankLine()]);
+    setItemSearchByRowId({});
+    setActiveRowId(null);
   };
 
   const applyTransferPreset = (presetKey: string) => {
@@ -856,64 +941,50 @@ export function ErpEntryGrid({
             </thead>
             <tbody>
               {lines.map((line, rowIndex) => {
-                const query = line.itemCode.trim().toLowerCase();
-                const suggestions =
-                  activeSuggestRow === rowIndex
-                    ? items
-                        .filter((item) =>
-                          !query ||
-                          item.code.toLowerCase().includes(query) ||
-                          item.name.toLowerCase().includes(query)
-                        )
-                        .slice(0, 12)
-                    : [];
                 const lineTotal = line.qty * line.unitCost;
                 return (
                   <tr key={line.id} className="border-b border-slate-100 hover:bg-slate-50">
                     <td className="px-1 py-2 text-center text-slate-400">{rowIndex + 1}</td>
-                    <td className="relative p-0">
+                    <td className="p-0">
                       <input
-                        ref={registerRef(rowIndex, "itemCode")}
+                        ref={(element) => {
+                          itemInputRefs.current[line.id] = element;
+                          registerRef(rowIndex, "itemCode")(element);
+                        }}
                         value={line.itemCode}
                         disabled={Boolean(pendingDraft?.linesSaved)}
                         placeholder="Tìm mã hoặc tên hàng"
-                        onFocus={() => setActiveSuggestRow(rowIndex)}
-                        onBlur={() => window.setTimeout(() => setActiveSuggestRow(null), 150)}
+                        onFocus={() => {
+                          setActiveRowId(line.id);
+                          setItemSearchByRowId((current) => ({
+                            ...current,
+                            [line.id]: line.itemCode,
+                          }));
+                        }}
+                        onBlur={() => {
+                          window.setTimeout(() => {
+                            setActiveRowId((current) =>
+                              current === line.id ? null : current
+                            );
+                          }, 0);
+                        }}
                         onChange={(event) => {
+                          const searchTerm = event.target.value;
                           updateLine(rowIndex, {
                             itemId: null,
-                            itemCode: event.target.value,
+                            itemCode: searchTerm,
                             itemName: "",
                             unit: "",
                           });
-                          setActiveSuggestRow(rowIndex);
+                          setActiveRowId(line.id);
+                          setItemSearchByRowId((current) => ({
+                            ...current,
+                            [line.id]: searchTerm,
+                          }));
                         }}
                         onKeyDown={(event) => handleKeyDown(event, rowIndex, "itemCode")}
                         className="h-9 w-full border-b border-slate-100 bg-transparent px-2 font-mono text-xs focus:bg-indigo-50 focus:outline-none disabled:bg-slate-100"
                       />
-                      {suggestions.length > 0 && (
-                        <div className="absolute top-9 left-0 z-30 max-h-56 w-80 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
-                          {suggestions.map((item) => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onMouseDown={(event) => {
-                                event.preventDefault();
-                                applyItem(rowIndex, item);
-                              }}
-                              className="flex w-full items-center justify-between border-b border-slate-100 px-2.5 py-2 text-left hover:bg-slate-50"
-                            >
-                              <span className="min-w-0 truncate">
-                                <strong className="font-mono text-indigo-700">{item.code}</strong>
-                                {" — "}{item.name}
-                              </span>
-                              <span className="ml-2 shrink-0 text-[10px] text-slate-500">
-                                {item.unit}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
                     </td>
                     <td className="px-2 py-2 text-slate-700">{line.itemName || "—"}</td>
                     <td className="px-2 py-2 text-slate-600">{line.unit || "—"}</td>
@@ -988,6 +1059,44 @@ export function ErpEntryGrid({
           </table>
         </div>
       </div>
+
+      {activeRowId && activeLine && suggestionPosition && typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed z-[1000] overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg"
+            style={{
+              top: suggestionPosition.top,
+              left: suggestionPosition.left,
+              width: suggestionPosition.width,
+              maxHeight: suggestionPosition.maxHeight,
+            }}
+          >
+            {activeSuggestions.length > 0 ? (
+              activeSuggestions.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    applyItem(activeLine.id, item);
+                  }}
+                  className="flex w-full items-center justify-between border-b border-slate-100 px-2.5 py-2 text-left hover:bg-slate-50"
+                >
+                  <span className="min-w-0 truncate">
+                    <strong className="font-mono text-indigo-700">{item.code}</strong>
+                    {" — "}{item.name}
+                  </span>
+                  <span className="ml-2 shrink-0 text-[10px] text-slate-500">
+                    {item.unit}
+                  </span>
+                </button>
+              ))
+            ) : (
+              <p className="px-2.5 py-2 text-slate-500">Không tìm thấy hàng hóa phù hợp.</p>
+            )}
+          </div>,
+          document.body
+        )}
 
       <div className="sticky bottom-0 flex min-w-0 flex-wrap items-center justify-end gap-5 border-t border-slate-200 bg-white px-4 py-2 text-xs">
         <div>Tổng SL: <strong className="tabular-nums">{totals.qty}</strong></div>
