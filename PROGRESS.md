@@ -1,6 +1,6 @@
 # PROGRESS - ECOUNT ERP Clone
 
-Cập nhật lần cuối: 2026-12-30
+Cập nhật lần cuối: 2026-12-31
 
 ## Trạng thái tổng thể
 - [x] **Nâng cấp UI/UX ERP:** chuẩn hóa workspace, app shell/sidebar/tabbar, tìm nhanh màn hình Ctrl+K có lọc RBAC, bảng dữ liệu sticky cột thao tác và badge semantic; cải thiện cuộn ngang, statusbar và footer tổng kết cho các form chứng từ. Không thay đổi logic nghiệp vụ, schema/RPC/RBAC hoặc migration.
@@ -37,6 +37,7 @@ Cập nhật lần cuối: 2026-12-30
 | 7 | Groupware & Phê duyệt | `PARTIAL` | Luồng phê duyệt nội bộ nối Supabase thật; migration `0011_internal_approvals.sql` cần áp dụng. Bảng tin và lịch vẫn scaffold |
 
 ## Nhật ký thay đổi
+- **2026-12-31:** Chuyển màn hình 2.2 Danh mục Kho sang Supabase Live: đọc `warehouses` kèm quan hệ `branches`, thêm modal tạo/sửa và bật-tắt trạng thái qua quyền `master.*`, tải lại dữ liệu sau ghi. Xác nhận migration hiện có policy SELECT/INSERT/UPDATE cho `warehouses`; không sửa schema/migration.
 - **2026-12-30 (Lần 1):** Khởi tạo dự án `ecount-erp-clone`, `AGENTS.md`, `PROGRESS.md`, migrations `0001`–`0006` + `seed.sql`, UI shell ECOUNT.
 - **2026-12-30 (Lần 2):** Tạo project Supabase `ecount-erp`, chạy migrations `0001`–`0008` + `seed.sql`, thêm `/login`, `middleware.ts`, `AuthContext.tsx`, `/api/admin/users`, `RbacAdminView.tsx`, siết RLS.
 - **2026-12-30 (Lần 3):** Generate `src/types/database.types.ts` từ DB thực, typed Supabase client/server, chuyển `BranchesAdminView` & `AuditLogLiveView` sang Supabase thật, bổ sung chức năng sửa Vai trò, và seed tài khoản Admin mặc định (`admin@ecount.local`).

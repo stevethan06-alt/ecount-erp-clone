@@ -29,6 +29,7 @@ import {
   CommercialDocumentsView,
 } from "@/components/modules/CommercialDocumentsView";
 import { RbacAdminView } from "@/components/modules/RbacAdminView";
+import { WarehouseManagementView } from "@/components/modules/WarehouseManagementView";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   MOCK_ACCOUNTS,
@@ -54,7 +55,6 @@ import type {
   Partner,
   StockBalanceRow,
   TabKey,
-  Warehouse,
 } from "@/types/erp";
 
 const branchColumns: ColumnDef<Branch, unknown>[] = [
@@ -97,20 +97,6 @@ const itemColumns: ColumnDef<Item, unknown>[] = [
     cell: ({ getValue }) => `${Number(getValue())}%`,
   },
   { accessorKey: "safetyStock", header: "Tồn an toàn" },
-];
-
-const warehouseColumns: ColumnDef<Warehouse, unknown>[] = [
-  { accessorKey: "code", header: "Mã kho" },
-  { accessorKey: "name", header: "Tên kho" },
-  { accessorKey: "branchCode", header: "Chi nhánh" },
-  { accessorKey: "whType", header: "Loại kho" },
-  {
-    accessorKey: "isActive",
-    header: "Trạng thái",
-    cell: ({ getValue }) => (
-      <StatusBadge status={getValue() ? "ACTIVE" : "INACTIVE"} />
-    ),
-  },
 ];
 
 const partnerColumns: ColumnDef<Partner, unknown>[] = [
@@ -504,15 +490,7 @@ export function ModuleView({
         />
       );
     case "md-warehouses":
-      return (
-        <ErpDataTable
-          title="2.2 Danh mục Kho hàng"
-          data={MOCK_WAREHOUSES}
-          columns={warehouseColumns}
-          exportFileName="danh-muc-kho"
-          canExport={hasPermission("master.export")}
-        />
-      );
+      return <WarehouseManagementView />;
     case "md-partners":
       return (
         <ErpDataTable
