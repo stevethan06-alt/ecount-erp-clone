@@ -164,6 +164,19 @@ function inputClass(disabled: boolean) {
   }`;
 }
 
+function errorText(error: unknown, fallback: string) {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+  return fallback;
+}
+
 function lineAmounts(line: DraftLine) {
   const gross = Number(line.qty) * Number(line.unitPrice);
   const discount = gross * (Number(line.discountRate) / 100);
@@ -324,10 +337,7 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
     } catch (error) {
       setNotice({
         type: "err",
-        text:
-          error instanceof Error
-            ? error.message
-            : "Không thể tải chứng từ thương mại từ Supabase.",
+        text: errorText(error, "Không thể tải chứng từ thương mại từ Supabase."),
       });
     } finally {
       setLoading(false);
@@ -501,24 +511,46 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
     setNotice(null);
 
     const activeLines = lines.filter((line) => line.itemId);
+    const selectedPartner = availablePartners.find(
+      (partner) => partner.id === partnerId
+    );
+    const selectedWarehouse = availableWarehouses.find(
+      (warehouse) => warehouse.id === warehouseId
+    );
     const partialLine = lines.some(
       (line) =>
         !line.itemId &&
         (line.description.trim() ||
           Number(line.qty) !== 1 ||
-          Number(line.unitPrice) !== 0)
+          Number(line.unitPrice) !== 0 ||
+          Number(line.discountRate) !== 0 ||
+          Number(line.vatRate) !== 10)
     );
     if (
       !docNo.trim() ||
-      !partnerId ||
+      docNo.trim().length > 40 ||
+      !selectedPartner ||
       !docDate ||
-      (currentTypeNeedsWarehouse && !warehouseId) ||
+      (currentTypeNeedsWarehouse && !selectedWarehouse) ||
+      (warehouseId && !selectedWarehouse) ||
       activeLines.length === 0 ||
       partialLine
     ) {
       setNotice({
         type: "err",
-        text: "Vui lòng nhập số chứng từ, đối tác, ngày, kho bắt buộc và hoàn tất ít nhất một dòng hàng.",
+        text: "Vui lòng nhập số chứng từ hợp lệ, chọn đối tác đang hoạt động đúng luồng, ngày, kho hợp lệ nếu cần và hoàn tất ít nhất một dòng hàng.",
+      });
+      return;
+    }
+    if (
+      activeLines.some(
+        (line) =>
+          !items.some((item) => item.id === line.itemId && item.is_active)
+      )
+    ) {
+      setNotice({
+        type: "err",
+        text: "Mỗi dòng phải chọn một mã hàng đang hoạt động từ danh mục.",
       });
       return;
     }
@@ -529,10 +561,16 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
         const discount = Number(line.discountRate);
         const vat = Number(line.vatRate);
         return (
+          !line.qty.trim() ||
+          !line.unitPrice.trim() ||
+          !line.discountRate.trim() ||
+          !line.vatRate.trim() ||
           !Number.isFinite(qty) ||
           qty <= 0 ||
+          qty >= 1e14 ||
           !Number.isFinite(price) ||
           price < 0 ||
+          price >= 1e14 ||
           !Number.isFinite(discount) ||
           discount < 0 ||
           discount > 100 ||
@@ -549,29 +587,74 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
       return;
     }
 
+    const validatedAmounts = activeLines.map(lineAmounts);
+    const validatedTotals = validatedAmounts.reduce(
+      (result, amount) => ({
+        subtotal: result.subtotal + amount.gross,
+        discount: result.discount + amount.discount,
+        tax: result.tax + amount.tax,
+        total: result.total + amount.total,
+      }),
+      { subtotal: 0, discount: 0, tax: 0, total: 0 }
+    );
+    const expectedTotal =
+      Math.round(
+        (validatedTotals.subtotal -
+          validatedTotals.discount +
+          validatedTotals.tax) *
+          100
+      ) / 100;
+    if (
+      validatedAmounts.some(
+        (amount) =>
+          !Number.isFinite(amount.gross) ||
+          !Number.isFinite(amount.discount) ||
+          !Number.isFinite(amount.tax) ||
+          !Number.isFinite(amount.total) ||
+          amount.tax < 0 ||
+          amount.total < 0
+      ) ||
+      Object.values(validatedTotals).some(
+        (amount) => !Number.isFinite(amount) || amount < 0 || amount >= 1e16
+      ) ||
+      Math.abs(validatedTotals.total - expectedTotal) > 0.01
+    ) {
+      setNotice({
+        type: "err",
+        text: "Tổng tiền hoặc tiền VAT vượt giới hạn hợp lệ; vui lòng kiểm tra lại số lượng, đơn giá và thuế.",
+      });
+      return;
+    }
+
     setSaving(true);
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase.rpc("save_commercial_document", {
-        p_document_id: editingId,
-        p_doc_no: docNo.trim().toUpperCase(),
-        p_flow: flow,
-        p_doc_type: docType,
-        p_doc_date: docDate,
-        p_due_date: dueDate || null,
-        p_partner_id: partnerId,
-        p_warehouse_id: warehouseId || null,
-        p_note: note.trim() || null,
-        p_lines: activeLines.map((line) => ({
-          item_id: line.itemId,
-          description: line.description.trim() || null,
-          qty: Number(line.qty),
-          unit_price: Number(line.unitPrice),
-          discount_rate: Number(line.discountRate),
-          vat_rate: Number(line.vatRate),
-        })),
-      });
+      const { data: savedDocumentId, error } = await supabase.rpc(
+        "save_commercial_document",
+        {
+          p_document_id: editingId,
+          p_doc_no: docNo.trim().toUpperCase(),
+          p_flow: flow,
+          p_doc_type: docType,
+          p_doc_date: docDate,
+          p_due_date: dueDate || null,
+          p_partner_id: selectedPartner.id,
+          p_warehouse_id: selectedWarehouse?.id ?? null,
+          p_note: note.trim() || null,
+          p_lines: activeLines.map((line) => ({
+            item_id: line.itemId,
+            description: line.description.trim() || null,
+            qty: Number(line.qty),
+            unit_price: Number(line.unitPrice),
+            discount_rate: Number(line.discountRate),
+            vat_rate: Number(line.vatRate),
+          })),
+        }
+      );
       if (error) throw error;
+      if (!savedDocumentId) {
+        throw new Error("RPC lưu chứng từ không trả về mã chứng từ đã ghi.");
+      }
 
       setNotice({
         type: "ok",
@@ -582,10 +665,7 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
     } catch (error) {
       setNotice({
         type: "err",
-        text:
-          error instanceof Error
-            ? error.message
-            : "Không thể lưu chứng từ thương mại.",
+        text: errorText(error, "Không thể lưu chứng từ thương mại."),
       });
       await loadData();
     } finally {
@@ -616,10 +696,7 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
     } catch (error) {
       setNotice({
         type: "err",
-        text:
-          error instanceof Error
-            ? error.message
-            : `Không thể duyệt ${document.doc_no}.`,
+        text: errorText(error, `Không thể duyệt ${document.doc_no}.`),
       });
     }
   };
@@ -644,10 +721,7 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
     } catch (error) {
       setNotice({
         type: "err",
-        text:
-          error instanceof Error
-            ? error.message
-            : `Không thể hủy ${document.doc_no}.`,
+        text: errorText(error, `Không thể hủy ${document.doc_no}.`),
       });
     }
   };
@@ -670,15 +744,18 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
         { p_source_id: document.id }
       );
       if (error) throw error;
-      await loadData();
+      if (!data) {
+        throw new Error("RPC kế thừa chứng từ không trả về mã chứng từ đã tạo.");
+      }
       await openDocumentById(data);
+      await loadData();
     } catch (error) {
       setNotice({
         type: "err",
-        text:
-          error instanceof Error
-            ? error.message
-            : `Không thể tạo chứng từ kế thừa từ ${document.doc_no}.`,
+        text: errorText(
+          error,
+          `Không thể tạo chứng từ kế thừa từ ${document.doc_no}.`
+        ),
       });
     }
   };
@@ -845,7 +922,7 @@ export function CommercialDocumentsView({ mode }: { mode: ViewMode }) {
     <div className="flex h-full min-h-0 flex-col gap-2">
       {notice && (
         <div
-          role="status"
+          role={notice.type === "err" ? "alert" : "status"}
           className={`flex items-start justify-between gap-2 rounded border px-3 py-2 text-xs ${
             notice.type === "ok"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
@@ -1485,9 +1562,7 @@ export function CommercialDocumentLinksView() {
       setNotice(null);
     } catch (error) {
       setNotice(
-        error instanceof Error
-          ? error.message
-          : "Không thể tải chuỗi liên kết chứng từ."
+        errorText(error, "Không thể tải chuỗi liên kết chứng từ.")
       );
     } finally {
       setLoading(false);
