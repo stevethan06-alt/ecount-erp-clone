@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import type { ColumnDef } from "@tanstack/react-table";
 import {
   AlertCircle,
   ArrowRight,
@@ -12,7 +11,6 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthContext";
-import { ErpDataTable } from "@/components/data-grid/ErpDataTable";
 import { ErpEntryGrid } from "@/components/data-grid/ErpEntryGrid";
 import {
   AccountingReportsView,
@@ -31,81 +29,22 @@ import {
 import { RbacAdminView } from "@/components/modules/RbacAdminView";
 import { WarehouseManagementView } from "@/components/modules/WarehouseManagementView";
 import {
+  InventoryDocumentsView,
+  StockBalanceLiveView,
+} from "@/components/modules/InventoryDocumentsLiveViews";
+import {
   BankAccountsManagementView,
   ChartOfAccountsManagementView,
   ItemManagementView,
   PartnerManagementView,
 } from "@/components/modules/MasterDataLiveViews";
-import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
-  MOCK_INV_DOCS,
   MOCK_PARTNER_BALANCES,
   MOCK_STOCK_BALANCE,
-  MOCK_WAREHOUSES,
 } from "@/data/mockData";
-import { formatCurrency, formatQty } from "@/lib/format";
+import { formatCurrency } from "@/lib/format";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import type {
-  InventoryDocRow,
-  StockBalanceRow,
-  TabKey,
-} from "@/types/erp";
-
-const stockColumns: ColumnDef<StockBalanceRow, unknown>[] = [
-  { accessorKey: "warehouseCode", header: "Mã kho" },
-  { accessorKey: "warehouseName", header: "Tên kho" },
-  { accessorKey: "itemCode", header: "Mã hàng" },
-  { accessorKey: "itemName", header: "Tên hàng hóa" },
-  { accessorKey: "unit", header: "ĐVT" },
-  {
-    accessorKey: "qtyOnHand",
-    header: "Tồn kho (từ ledger)",
-    cell: ({ getValue }) => (
-      <strong className="tabular-nums text-blue-700">
-        {formatQty(Number(getValue()))}
-      </strong>
-    ),
-  },
-  {
-    accessorKey: "avgUnitCost",
-    header: "Đơn giá TB",
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatCurrency(Number(getValue()))}</span>
-    ),
-  },
-  {
-    accessorKey: "stockValue",
-    header: "Giá trị tồn",
-    cell: ({ getValue }) => (
-      <span className="tabular-nums font-medium">
-        {formatCurrency(Number(getValue()))}
-      </span>
-    ),
-  },
-  { accessorKey: "lastTxnDate", header: "GD gần nhất" },
-];
-
-const invDocColumns: ColumnDef<InventoryDocRow, unknown>[] = [
-  { accessorKey: "docNo", header: "Số phiếu" },
-  { accessorKey: "docDate", header: "Ngày" },
-  { accessorKey: "docType", header: "Loại" },
-  { accessorKey: "warehouseCode", header: "Kho nguồn" },
-  { accessorKey: "toWarehouseCode", header: "Kho đích" },
-  { accessorKey: "totalQty", header: "Tổng SL" },
-  {
-    accessorKey: "totalAmount",
-    header: "Giá trị",
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatCurrency(Number(getValue()))}</span>
-    ),
-  },
-  {
-    accessorKey: "status",
-    header: "Trạng thái",
-    cell: ({ getValue }) => <StatusBadge status={String(getValue())} />,
-  },
-  { accessorKey: "note", header: "Ghi chú" },
-];
+import type { TabKey } from "@/types/erp";
 
 function DashboardView({ onOpenTab }: { onOpenTab: (k: TabKey) => void }) {
   const { configured, hasPermission, profile } = useAuth();
@@ -397,45 +336,14 @@ export function ModuleView({
         <ErpEntryGrid
           title="3.1 Lập phiếu kho (Nhập / Xuất / Chuyển / Kiểm kê)"
           docPrefix="PN"
-          priceMode="purchase"
           canCreate={hasPermission("inventory.create")}
           canApprove={hasPermission("inventory.approve")}
-          headerExtra={
-            <label className="flex flex-col gap-0.5 text-[11px] font-medium text-slate-600">
-              Kho thao tác
-              <select className="h-7 rounded border border-slate-300 bg-white px-2 text-xs">
-                {MOCK_WAREHOUSES.map((w) => (
-                  <option key={w.id} value={w.code}>
-                    {w.code} — {w.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          }
         />
       );
     case "inv-slips":
-      return (
-        <ErpDataTable
-          title="3.2 Danh sách chứng từ kho"
-          subtitle="Vòng đời: DRAFT → APPROVED (ghi stock_ledger) → CANCELLED (bút toán đảo)"
-          data={MOCK_INV_DOCS}
-          columns={invDocColumns}
-          exportFileName="chung-tu-kho"
-          canExport={hasPermission("inventory.export")}
-        />
-      );
+      return <InventoryDocumentsView />;
     case "inv-balance":
-      return (
-        <ErpDataTable
-          title="3.3 Tồn kho tức thời (view v_stock_balance)"
-          subtitle="Tổng hợp trực tiếp SUM(qty_in - qty_out) từ bảng bất biến stock_ledger"
-          data={MOCK_STOCK_BALANCE}
-          columns={stockColumns}
-          exportFileName="ton-kho-tuc-thoi"
-          canExport={hasPermission("inventory.export")}
-        />
-      );
+      return <StockBalanceLiveView />;
     case "inv-bom":
       return <BomManagementView />;
     case "inv-prod":
